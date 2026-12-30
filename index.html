@@ -261,11 +261,20 @@ async function doLogout() {
 }
 
 async function afterAuth() {
-  const {data: {user}} = await sb.auth.getUser();
+  const {data: {session}} = await sb.auth.getSession();
+  const user = session?.user;
+  if (!user) return authView('login');
   S.user = user;
-  const rows = await q(sb.from('shops').select('*').eq('id', user.id));
-  if (!rows.length) return setupView();
-  S.shop = rows[0];
+  try {
+    const rows = await q(sb.from('shops').select('*').eq('id', user.id));
+    if (!rows.length) return setupView();
+    S.shop = rows[0];
+    localStorage.setItem('shopCache', JSON.stringify(S.shop));
+  } catch (e) {
+    const c = localStorage.getItem('shopCache');
+    if (!c) throw e;
+    S.shop = JSON.parse(c);
+  }
   await enterStaffPick();
 }
 
@@ -294,7 +303,12 @@ async function saveShop() {
 }
 
 async function enterStaffPick() {
-  S.staffList = await q(sb.from('staff').select('*').eq('shop_id', S.user.id).order('name'));
+  try {
+    S.staffList = await q(sb.from('staff').select('*').eq('shop_id', S.user.id).order('name'));
+    localStorage.setItem('staffCache', JSON.stringify(S.staffList));
+  } catch (e) {
+    S.staffList = JSON.parse(localStorage.getItem('staffCache') || '[]');
+  }
   app.innerHTML = `<div class="auth"><div class="logo">💊</div><h2>${esc(S.shop.name)}</h2>
     <p class="mut">Kaun kaam kar raha hai? / Who is working?</p>
     <div class="grid2">
