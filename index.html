@@ -1197,7 +1197,80 @@ function medForm(id) {
     await go(S.tab, S.sub);
   });
 }
+/* ---------- udhaar / supplier balance (paste once) ---------- */
+const ovKey = t => 'mh_ov_' + t + '_' + S.user.id;
+const bsKey = t => 'mh_bs_' + t + '_' + S.user.id;
+const ovs = t => JSON.parse(localStorage.getItem(ovKey(t)) || '{}');
+function qLen() { try { return JSON.parse(localStorage.getItem(QK) || '[]').length; } catch (e) { return 0; } }
 
+async function listRows(t, f) {
+  let base;
+  try {
+    base = await q(sb.from(t).select('*').order('name'));
+    localStorage.setItem(bsKey(t), JSON.stringify(base));
+    if (qLen() === 0) { localStorage.removeItem(ovKey(t)); localStorage.removeItem(lk(t)); }
+  } catch (e) {
+    base = JSON.parse(localStorage.getItem(bsKey(t)) || '[]');
+  }
+  const ov = ovs(t);
+  return [...localList(t), ...base.map(r => ov[r.id] !== undefined ? {...r, [f]: ov[r.id]} : r)];
+}
+
+async function pageCustomers() {
+  if (!can('perm_sell')) return noPerm();
+  const rows = await listRows('customers', 'udhaar');
+  return hdr('Customers / Udhaar') +
+    `<button class="btn" style="margin:10px 14px;width:calc(100% - 28px)" data-act="cust-add">+ Add customer</button>` +
+    (rows.length ? rows.map(c => `<div class="item"><div class="grow"><b>${esc(c.name)}</b>
+      <small>${esc(c.phone || '')}</small>
+      <small>Udhaar balance: <b class="${c.udhaar > 0 ? 'neg' : ''}">${money(c.udhaar)}</b></small></div>
+      <button class="pill" data-act="bal" data-t="customers" data-f="udhaar" data-m="add" data-id="${c.id}">+ Udhaar</button>
+      <button class="pill" data-act="bal" data-t="customers" data-f="udhaar" data-m="pay" data-id="${c.id}">Paid</button>
+      ${can('perm_delete') ? `<button class="ic" data-act="del" data-t="customers" data-n="${esc(c.name)}" data-id="${c.id}">🗑️</button>` : ''}
+    </div>`).join('') : empty('Koi customer nahi / No customers yet'));
+}
+
+async function pageSuppliers() {
+  if (!can('perm_edit')) return noPerm();
+  const rows = await listRows('suppliers', 'payable');
+  return hdr('Suppliers') +
+    `<button class="btn" style="margin:10px 14px;width:calc(100% - 28px)" data-act="sup-add">+ Add supplier</button>` +
+    (rows.length ? rows.map(s => `<div class="item"><div class="grow"><b>${esc(s.name)}</b>
+      <small>${esc(s.phone || '')}</small>
+      <small>Payable: <b class="${s.payable > 0 ? 'neg' : ''}">${money(s.payable)}</b></small></div>
+      <button class="pill" data-act="bal" data-t="suppliers" data-f="payable" data-m="pay" data-id="${s.id}">Paid</button>
+      ${can('perm_delete') ? `<button class="ic" data-act="del" data-t="suppliers" data-n="${esc(s.name)}" data-id="${s.id}">🗑️</button>` : ''}
+    </div>`).join('') : empty('Koi supplier nahi / No suppliers yet'));
+}
+
+async function balEntry(t, f, id, mode) {
+  const rows = await listRows(t, f);
+  const r = rows.find(x => x.id === id);
+  if (!r) return toast('Record nahi mila / Not found', 'err');
+  const up = mode === 'add';
+  openForm(`${up ? 'Add amount' : 'Payment received'} — ${r.name}`,
+    [{name: 'amount', label: 'Amount (Rs) *', type: 'number', inputmode: 'decimal', step: 'any', required: true, min: 1}],
+    async v => {
+      const cur = Number(r[f]) || 0;
+      const nb = up ? cur + v.amount : cur - v.amount;
+      if (nb < 0) throw new Error(`Payment balance se zyada hai. Balance: ${money(cur)}`);
+      if (String(id).startsWith('local-')) {
+        const a = localList(t);
+        const x = a.find(y => y.id === id);
+        if (x) { x[f] = nb; localStorage.setItem(lk(t), JSON.stringify(a)); }
+      } else {
+        await q(sb.from(t).update({[f]: nb}).eq('id', id));
+        const o = ovs(t);
+        o[id] = nb;
+        localStorage.setItem(ovKey(t), JSON.stringify(o));
+      }
+      await log(`${t} ${up ? 'add' : 'payment'}`, `${r.name} ${money(v.amount)}`);
+      toast('Saved ✔');
+      await go(S.tab, S.sub);
+    });
+}
+
+/* ---------- start ---------- */
 /* ---------- start ---------- */
 /* ---------- start ---------- */
 (async () => {
