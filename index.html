@@ -147,6 +147,17 @@ window.fetch = async (url, opts = {}) => {
     localStorage.setItem('writeQueue', JSON.stringify(queue));
     let fake = [];
     try { const o = JSON.parse(body); fake = Array.isArray(o) ? o : [o]; } catch (err) {}
+    try {
+  const tbl = String(url).split('/rest/v1/')[1].split('?')[0];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith('getCache:') && k.includes('/rest/v1/' + tbl)) {
+      const c = JSON.parse(localStorage.getItem(k));
+      const arr = JSON.parse(c.t);
+      if (Array.isArray(arr)) { fake.forEach(x => arr.unshift(x)); c.t = JSON.stringify(arr); localStorage.setItem(k, JSON.stringify(c)); }
+    }
+  }
+} catch(e) {}
     return new Response(JSON.stringify(fake), {status: 201, headers: {'Content-Type': 'application/json'}});
   }
 };
