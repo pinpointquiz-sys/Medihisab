@@ -750,7 +750,13 @@ async function pageHistory() {
     const s = new Date(day + 'T00:00:00');
     b = b.gte('created_at', s.toISOString()).lt('created_at', new Date(s.getTime() + 864e5).toISOString());
   }
-  const rows = await q(b);
+  let rows;
+  if (!navigator.onLine) {
+    const all = JSON.parse(localStorage.getItem('mh_bills_' + S.user.id) || '[]');
+    rows = all.filter(s => !day || localDate(new Date(s.created_at)) === day);
+  } else {
+    rows = await q(b);
+  }
   return hdr('Sales history') +
     `<div class="card"><label>Date (khali chhodein = sab)<input type="date" data-in="hdate" value="${day}"></label></div>` +
     (rows.length
