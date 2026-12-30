@@ -57,7 +57,47 @@ input:focus,select:focus{outline:none;border-color:var(--g3)}
 .badge.exp{background:var(--red)}
 .badge.low{background:var(--yel)}
 .badge.warn{background:#e58a00}
-.line{displ<script>
+.line{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed #dde8e2;font-size:14px;gap:10px}
+.line.big{font-size:18px;font-weight:700;color:var(--g1)}
+.neg{color:var(--red)!important}
+.empty{text-align:center;padding:36px 20px;color:var(--mut);font-size:40px}
+.empty p{font-size:14px;margin-top:8px}
+.seg{display:flex;gap:8px;margin:12px 14px;background:#fff;padding:5px;border-radius:14px}
+.seg button{flex:1;border:0;padding:10px;border-radius:10px;background:none;font-weight:600;color:var(--mut);cursor:pointer}
+.seg button.on{background:var(--g2);color:#fff}
+.menu{padding:8px 14px}
+.mi{width:100%;display:flex;align-items:center;gap:12px;background:#fff;border:0;border-radius:14px;padding:16px;margin:8px 0;font-size:16px;text-align:left;box-shadow:0 2px 8px rgba(0,0,0,.05);cursor:pointer}
+.mi span{font-size:22px}
+.mi em{margin-left:auto;font-style:normal;color:var(--mut)}
+.who{background:#fff;border:0;border-radius:18px;padding:22px 8px;font-size:34px;box-shadow:0 4px 14px rgba(0,0,0,.08);cursor:pointer}
+.who b{display:block;font-size:14px;margin-top:6px}
+.who.owner{background:linear-gradient(135deg,var(--g2),var(--g1));color:#fff}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.bnav{position:fixed;bottom:0;left:0;right:0;max-width:520px;margin:0 auto;background:#fff;display:flex;justify-content:space-around;padding:8px 4px calc(8px + env(safe-area-inset-bottom));box-shadow:0 -4px 18px rgba(0,0,0,.1);border-radius:20px 20px 0 0;z-index:5}
+.bnav button{flex:1;border:0;background:none;font-size:11px;color:var(--mut);padding:4px;cursor:pointer}
+.bnav button span{display:block;font-size:20px;transition:transform .2s}
+.bnav button.on{color:var(--g2);font-weight:700}
+.bnav button.on span{transform:translateY(-3px) scale(1.15)}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;z-index:20;animation:fade .2s}
+.sheet{background:#fff;width:100%;max-width:520px;max-height:90vh;overflow:auto;border-radius:22px 22px 0 0;padding:20px;animation:up .3s ease}
+.chk{display:flex!important;gap:8px;align-items:center;color:var(--tx)!important;font-size:15px;margin:12px 0}
+.chk input{width:auto;margin:0}
+.row{display:flex;gap:10px;margin-top:8px}
+.row .btn{margin-top:10px}
+#toasts{position:fixed;top:14px;left:50%;transform:translateX(-50%);width:calc(100% - 28px);max-width:500px;z-index:50}
+.toast{background:var(--g1);color:#fff;padding:14px 16px;border-radius:14px;margin-bottom:8px;box-shadow:0 8px 20px rgba(0,0,0,.2);animation:down .3s ease;font-size:14px}
+.toast.err{background:var(--red)}
+#loader{position:fixed;inset:0;background:rgba(255,255,255,.8);display:none;flex-direction:column;align-items:center;justify-content:center;z-index:40;color:var(--g1);font-weight:600}
+#loader.show{display:flex}
+.spin{width:44px;height:44px;border:4px solid #cfe7dc;border-top-color:var(--g2);border-radius:50%;animation:spin .8s linear infinite;margin-bottom:12px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes up{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes down{from{opacity:0;transform:translateY(-12px)}to{opacity:1}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+</style>
+</head>
+<body>
+<div id="app"></div><script>
 const SUPABASE_URL = 'https://nwhtngqybdtuzqdpnqj.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_AxUDOBhK-qEiwvtfkDZQiw_Fcx8cft4';
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -142,7 +182,435 @@ function fieldHtml(f) {
 }
 
 function openForm(title, fields, onSave) {
-  const m = modal(`<div class="sheet"><h3>${esc(title)}</h3>${fields.map(fieldHtm/* ---------- HISTORY ---------- */
+  const m = modal(`<div class="sheet"><h3>${esc(title)}</h3>${fields.map(fieldHtml).join('')}
+    <div class="row"><button class="btn ghost" data-close>Cancel</button><button class="btn" data-save>Save</button></div></div>`);
+  m.querySelector('[data-save]').addEventListener('click', async () => {
+    const v = {};
+    for (const f of fields) {
+      const el = m.querySelector(`[data-f="${f.name}"]`);
+      if (f.type === 'check') { v[f.name] = el.checked; continue; }
+      const raw = el.value.trim();
+      if (f.required && raw === '') return toast(`${f.label.replace(' *', '')} zaroori hai / is required`, 'err');
+      if (f.type === 'number') {
+        const n = raw === '' ? 0 : Number(raw);
+        if (!isFinite(n)) return toast(`${f.label}: number likhein`, 'err');
+        if (n < (f.min ?? 0)) return toast(`${f.label}: negative ya kam nahi ho sakta`, 'err');
+        v[f.name] = n;
+      } else v[f.name] = raw;
+    }
+    const ok = await run(() => onSave(v));
+    if (ok !== null) m.remove();
+  });
+  setTimeout(() => m.querySelector('input')?.focus(), 80);
+}
+
+/* ---------- auth ---------- */
+function authView(mode) {
+  const login = mode !== 'signup';
+  app.innerHTML = `<div class="auth">
+    <div class="logo">💊</div><h1>MediHisab</h1><p class="mut">Medical Store Manager</p>
+    <div class="card">
+      <h2>${login ? 'Login' : 'Sign up / Naya account'}</h2>
+      <label>Email<input id="em" type="email" autocomplete="email"></label>
+      <label>Password (min 6)<input id="pw" type="password" autocomplete="${login ? 'current-password' : 'new-password'}"></label>
+      <button class="btn" data-act="${login ? 'login' : 'signup'}">${login ? 'Login' : 'Sign up'}</button>
+      <button class="link" data-act="${login ? 'to-signup' : 'to-login'}">${login ? 'Naya account banayein / Create account' : 'Already have account? Login'}</button>
+    </div></div>`;
+}
+
+async function doLogin() {
+  const email = $('#em').value.trim(), pw = $('#pw').value;
+  if (!email || !pw) return toast('Email aur password likhein / Enter email & password', 'err');
+  await run(async () => {
+    const {error} = await sb.auth.signInWithPassword({email, password: pw});
+    if (error) throw new Error(/confirm/i.test(error.message)
+      ? `Email abhi confirm nahi hua. Inbox check karke link par click karein. (${error.message})`
+      : error.message);
+    await afterAuth();
+  });
+}
+
+async function doSignup() {
+  const email = $('#em').value.trim(), pw = $('#pw').value;
+  if (!email || pw.length < 6) return toast('Valid email aur 6+ character password likhein', 'err');
+  await run(async () => {
+    const {data, error} = await sb.auth.signUp({email, password: pw});
+    if (error) throw new Error(error.message);
+    if (!data.session) {
+      authView('login');
+      toast('Account ban gaya! Email confirm karein, phir login karein / Confirm your email, then login');
+      return;
+    }
+    await afterAuth();
+  });
+}
+
+async function doLogout() {
+  await sb.auth.signOut();
+  S = blank();
+  authView('login');
+}
+
+async function afterAuth() {
+  const {data: {user}} = await sb.auth.getUser();
+  S.user = user;
+  const rows = await q(sb.from('shops').select('*').eq('id', user.id));
+  if (!rows.length) return setupView();
+  S.shop = rows[0];
+  await enterStaffPick();
+}
+
+function setupView() {
+  app.innerHTML = `<div class="auth"><div class="logo">🏪</div><h2>Apni Shop banayein</h2><p class="mut">Create your shop</p>
+    <div class="card">
+      <label>Shop name *<input id="sn"></label>
+      <label>Owner name *<input id="on"></label>
+      <label>Phone<input id="sp" inputmode="tel"></label>
+      <label>City<input id="sc"></label>
+      <button class="btn" data-act="save-shop">Save & Continue</button>
+      <button class="link" data-act="logout">Logout</button>
+    </div></div>`;
+}
+
+async function saveShop() {
+  const name = $('#sn').value.trim(), owner = $('#on').value.trim();
+  if (!name || !owner) return toast('Shop name aur owner name zaroori hain', 'err');
+  await run(async () => {
+    S.shop = await q(sb.from('shops').insert({
+      id: S.user.id, name, owner_name: owner, phone: $('#sp').value.trim(), city: $('#sc').value.trim()
+    }).select().single());
+    toast('Shop ban gayi! / Shop created ✔');
+    await enterStaffPick();
+  });
+}
+
+async function enterStaffPick() {
+  S.staffList = await q(sb.from('staff').select('*').eq('shop_id', S.user.id).order('name'));
+  app.innerHTML = `<div class="auth"><div class="logo">💊</div><h2>${esc(S.shop.name)}</h2>
+    <p class="mut">Kaun kaam kar raha hai? / Who is working?</p>
+    <div class="grid2">
+      <button class="who owner" data-act="pick-owner">👑<b>Owner</b></button>
+      ${S.staffList.map(s => `<button class="who" data-act="pick-staff" data-id="${s.id}">🧑‍⚕️<b>${esc(s.name)}</b></button>`).join('')}
+    </div>
+    <button class="link" data-act="logout">Logout</button></div>`;
+}
+
+function pickOwner() {
+  S.isOwner = true;
+  S.staff = {name: S.shop.owner_name + ' (Owner)', perm_sell: true, perm_edit: true, perm_reports: true, perm_delete: true};
+  startApp();
+}
+
+function askPin(id) {
+  const s = S.staffList.find(x => x.id === id);
+  if (!s) return;
+  openForm(`Enter PIN — ${s.name}`, [{name: 'pin', label: '4-digit PIN', type: 'password', inputmode: 'numeric', required: true}],
+    async v => {
+      if (v.pin !== s.pin) throw new Error('Galat PIN / Wrong PIN');
+      S.isOwner = false;
+      S.staff = s;
+      await startApp();
+    });
+}
+
+/* ---------- main shell ---------- */
+async function startApp() {
+  S.tab = 'home'; S.sub = null; S.cart = []; S.disc = ''; S.cash = '';
+  app.innerHTML = `<div id="page"></div>
+    <nav class="bnav">
+      ${[['home','🏠','Home'],['meds','💊','Medicines'],['sale','🧾','Sale'],['reports','📊','Reports'],['more','☰','More']]
+        .map(([t,i,l]) => `<button data-act="tab" data-t="${t}"><span>${i}</span>${l}</button>`).join('')}
+    </nav>`;
+  await go('home');
+}
+
+const views = {
+  home: pageHome, meds: pageMeds, sale: pageSale, reports: pageReports, more: pageMore,
+  alerts: pageAlerts, buy: pageBuy, history: pageHistory, expenses: pageExpenses,
+  customers: pageCustomers, suppliers: pageSuppliers, settings: pageSettings, activity: pageActivity
+};
+
+async function go(tab, sub = null) {
+  S.tab = tab; S.sub = sub;
+  const key = sub || tab;
+  const html = await run(async () => { await loadMeds(); return await views[key](); });
+  $('#page').innerHTML = html === null
+    ? `<div class="empty">⚠️<p>Load nahi hua / Could not load. Internet check karein.</p><button class="btn" data-act="reload">Retry</button></div>`
+    : html;
+  document.querySelectorAll('.bnav button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
+}
+
+/* ---------- event delegation (no inline onclick) ---------- */
+app.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (el) act(el.dataset.act, el);
+});
+app.addEventListener('input', e => { if (e.target.dataset?.in) inp(e.target.dataset.in, e.target, 'input'); });
+app.addEventListener('change', e => { if (e.target.dataset?.in) inp(e.target.dataset.in, e.target, 'change'); });
+
+function act(a, el) {
+  const id = el.dataset.id;
+  const map = {
+    login: doLogin, signup: doSignup,
+    'to-signup': () => authView('signup'), 'to-login': () => authView('login'),
+    logout: doLogout, 'save-shop': saveShop, 'pick-owner': pickOwner, 'pick-staff': () => askPin(id),
+    reload: () => go(S.tab, S.sub), tab: () => go(el.dataset.t), sub: () => go('more', el.dataset.s), back: () => go('more'),
+    'med-add': () => medForm(), 'med-edit': () => medForm(id),
+    del: () => delRow(el.dataset.t, id, el.dataset.n),
+    'add-to-cart': () => addToCart(id), 'cart-inc': () => cartChange(id, 1), 'cart-dec': () => cartChange(id, -1),
+    'cart-rm': () => { S.cart = S.cart.filter(c => c.id !== id); drawCart(); },
+    'sale-save': saveSale, 'sale-clear': () => { S.cart = []; S.disc = ''; S.cash = ''; go('sale'); },
+    'sale-detail': () => saleDetail(id),
+    rep: () => { S.period = el.dataset.p; go('reports'); },
+    'buy-save': buySave, 'exp-add': expAdd, 'cust-add': custAdd, 'sup-add': supAdd,
+    bal: () => balEntry(el.dataset.t, el.dataset.f, id, el.dataset.m),
+    'staff-add': () => staffForm(), 'staff-edit': () => staffForm(id),
+    'shop-edit': shopEdit, pw: changePw, backup
+  };
+  map[a]?.();
+}
+
+function inp(k, el, ev) {
+  if (k === 'mq') { S.mq = el.value; $('#mlist').innerHTML = medsListHtml(); }
+  else if (k === 'sq') { S.sq = el.value; $('#sres').innerHTML = saleResults(); }
+  else if (k === 'disc') { S.disc = el.value; drawTotals(); }
+  else if (k === 'cash') { S.cash = el.value; drawTotals(); }
+  else if (k === 'hdate' && ev === 'change') { S.hdate = el.value; go(S.tab, S.sub); }
+}
+
+/* ---------- status helpers ---------- */
+function stockBadge(m) {
+  const d = m.expiry ? daysBetween(localDate(), m.expiry) : 9999;
+  if (d < 0) return '<span class="badge exp">EXPIRED</span>';
+  if (m.qty <= m.low_alert) return '<span class="badge low">LOW STOCK</span>';
+  if (d <= 30) return `<span class="badge warn">Expiring in ${d} days</span>`;
+  return '';
+}
+
+/* ---------- HOME ---------- */
+async function pageHome() {
+  const start = new Date(localDate() + 'T00:00:00').toISOString();
+  const [sales, exps] = await Promise.all([
+    q(sb.from('sales').select('total,profit').gte('created_at', start)),
+    q(sb.from('expenses').select('amount').gte('created_at', start))
+  ]);
+  const t = localDate();
+  const low = S.meds.filter(m => m.qty <= m.low_alert).length;
+  const soon = S.meds.filter(m => m.expiry && daysBetween(t, m.expiry) >= 0 && daysBetween(t, m.expiry) <= 30).length;
+  const expd = S.meds.filter(m => m.expiry && daysBetween(t, m.expiry) < 0).length;
+  const profit = sum(sales, 'profit');
+  const expTotal = sum(exps, 'amount');
+  return `<div class="hdr"><small>Assalam o Alaikum</small><h1>${esc(S.staff.name)}</h1><small>${esc(S.shop.name)} • ${fmtDate(t)}</small></div>
+    <div class="stats">
+      ${statCard("Today's sales", money(sum(sales, 'total')), '💰')}
+      ${statCard("Today's profit", money(profit), '📈')}
+      ${statCard('Net (after expenses)', money(profit - expTotal), '✅')}
+      ${statCard('Total medicines', S.meds.length, '💊')}
+      ${statCard('Low stock', low, '⚠️', 'yel')}
+      ${statCard('Expiring in 30 days', soon, '⏳', 'yel')}
+      ${statCard('Expired', expd, '⛔', 'red')}
+    </div>
+    <div class="quick">
+      <button data-act="tab" data-t="sale">🧾 New bill</button>
+      <button data-act="sub" data-s="alerts">🚨 Stock alerts</button>
+      <button data-act="sub" data-s="customers">👥 Udhaar</button>
+      <button data-act="sub" data-s="expenses">💸 Expenses</button>
+    </div>`;
+}
+
+/* ---------- MEDICINES ---------- */
+function medsListHtml() {
+  const qs = (S.mq || '').toLowerCase().trim();
+  const list = S.meds.filter(m => !qs || m.name.toLowerCase().includes(qs) || (m.company || '').toLowerCase().includes(qs));
+  if (!list.length) return empty(qs ? 'Koi dawai nahi mili / No match' : 'Abhi koi dawai nahi. + Add dabayein');
+  return list.map(m => `<div class="item">
+    <div class="grow"><b>${esc(m.name)}</b>
+      <small>${esc(m.company || '')} • Batch ${esc(m.batch || '-')}</small>
+      <small>Exp: ${fmtDate(m.expiry)} • Qty: <b>${m.qty}</b> • Sell: ${money(m.sell_price)}</small>${stockBadge(m)}</div>
+    ${can('perm_edit') ? `<button class="ic" data-act="med-edit" data-id="${m.id}">✏️</button>` : ''}
+    ${can('perm_delete') ? `<button class="ic" data-act="del" data-t="medicines" data-n="${esc(m.name)}" data-id="${m.id}">🗑️</button>` : ''}
+  </div>`).join('');
+}
+
+function pageMeds() {
+  return hdr('Medicines') + `<input class="search" placeholder="🔍 Search name / company" data-in="mq" value="${esc(S.mq)}">
+    ${can('perm_edit') ? '<button class="btn" style="margin:10px 14px;width:calc(100% - 28px)" data-act="med-add">+ Add medicine</button>' : ''}
+    <div id="mlist">${medsListHtml()}</div>`;
+}
+
+function medForm(id) {
+  const m = id ? S.meds.find(x => x.id === id) : {};
+  openForm(id ? 'Edit medicine' : 'Add medicine', [
+    {name: 'name', label: 'Name *', value: m.name, required: true},
+    {name: 'company', label: 'Generic / Company', value: m.company},
+    {name: 'batch', label: 'Batch', value: m.batch},
+    {name: 'expiry', label: 'Expiry date', type: 'date', value: m.expiry},
+    {name: 'qty', label: 'Quantity *', type: 'number', inputmode: 'numeric', value: m.qty ?? 0, required: true, min: 0},
+    {name: 'purchase_price', label: 'Purchase price (Rs)', type: 'number', inputmode: 'decimal', step: 'any', value: m.purchase_price ?? 0, min: 0},
+    {name: 'sell_price', label: 'Sell price (Rs) *', type: 'number', inputmode: 'decimal', step: 'any', value: m.sell_price ?? '', required: true, min: 0},
+    {name: 'low_alert', label: 'Low-stock alert level', type: 'number', inputmode: 'numeric', value: m.low_alert ?? 10, min: 0}
+  ], async v => {
+    const row = {shop_id: S.user.id, name: v.name, company: v.company, batch: v.batch, expiry: v.expiry || null,
+      qty: Math.floor(v.qty), purchase_price: v.purchase_price, sell_price: v.sell_price, low_alert: Math.floor(v.low_alert)};
+    if (id) {
+      await q(sb.from('medicines').update(row).eq('id', id));
+      await log('edited medicine', v.name);
+    } else {
+      await q(sb.from('medicines').insert(row));
+      await log('added medicine', `${v.name} (qty ${row.qty})`);
+    }
+    toast('Saved ✔');
+    await go(S.tab, S.sub);
+  });
+}
+
+async function delRow(t, id, n) {
+  if (!confirm(`Delete ${n || 'this item'}?`)) return;
+  await run(async () => {
+    await q(sb.from(t).delete().eq('id', id));
+    await log('deleted ' + t, n || '');
+    toast('Deleted ✔');
+    await go(S.tab, S.sub);
+  });
+}
+
+/* ---------- ALERTS ---------- */
+function pageAlerts() {
+  const t = localDate();
+  const sec = (title, body) => `<h3>${title}</h3>${body}`;
+  const list = (arr, cls) => arr.length
+    ? arr.map(m => `<div class="item ${cls}"><div class="grow"><b>${esc(m.name)}</b><small>Qty ${m.qty} • Exp ${fmtDate(m.expiry)}</small></div></div>`).join('')
+    : empty('Sab theek hai ✔ / All good');
+  const expired = S.meds.filter(m => m.expiry && daysBetween(t, m.expiry) < 0);
+  const low = S.meds.filter(m => m.qty <= m.low_alert);
+  const within = (a, b) => S.meds.filter(m => m.expiry && daysBetween(t, m.expiry) >= a && daysBetween(t, m.expiry) <= b);
+  return hdr('Stock alerts') +
+    sec('🔴 Expired', list(expired, 'red')) +
+    sec('🟡 Low stock', list(low, 'yel')) +
+    sec('🔴 Expiring in 0–30 days', list(within(0, 30), 'red')) +
+    sec('🟡 Expiring in 31–60 days', list(within(31, 60), 'yel')) +
+    sec('🟡 Expiring in 61–90 days', list(within(61, 90), 'yel'));
+}
+
+/* ---------- SALE / POS ---------- */
+function pageSale() {
+  if (!can('perm_sell')) return noPerm();
+  return hdr('New bill / Sale') + `
+    <div class="card">
+      <input class="search" style="margin:0;width:100%" placeholder="🔍 Medicine search…" data-in="sq" value="${esc(S.sq)}">
+      <div id="sres">${saleResults()}</div>
+    </div>
+    <div class="card"><h3>Bill</h3>
+      <div id="cart">${cartHtml()}</div>
+      <label>Discount (Rs)<input type="number" inputmode="decimal" min="0" data-in="disc" value="${esc(S.disc)}"></label>
+      <label>Cash received (Rs)<input type="number" inputmode="decimal" min="0" data-in="cash" value="${esc(S.cash)}"></label>
+      <button class="btn" data-act="sale-save">💾 Save bill</button>
+      <button class="link" data-act="sale-clear">Clear bill</button>
+    </div>`;
+}
+
+function saleResults() {
+  const qs = (S.sq || '').toLowerCase().trim();
+  if (!qs) return '';
+  const r = S.meds.filter(m => m.name.toLowerCase().includes(qs) || (m.company || '').toLowerCase().includes(qs)).slice(0, 8);
+  if (!r.length) return `<small style="padding:10px">Nahi mili / Not found</small>`;
+  return r.map(m => `<div class="item pick" data-act="add-to-cart" data-id="${m.id}">
+    <div class="grow"><b>${esc(m.name)}</b><small>Stock ${m.qty} • ${money(m.sell_price)}</small></div><span class="plus">＋</span></div>`).join('');
+}
+
+function addToCart(id) {
+  const m = S.meds.find(x => x.id === id);
+  if (!m) return;
+  if (m.qty <= 0) return toast('Stock khatam / Out of stock', 'err');
+  const c = S.cart.find(x => x.id === id);
+  if (c) {
+    if (c.qty >= m.qty) return toast('Stock limit / Not enough stock', 'err');
+    c.qty++;
+  } else {
+    S.cart.push({id, name: m.name, price: Number(m.sell_price), pq: Number(m.purchase_price), qty: 1});
+  }
+  drawCart();
+}
+
+function cartChange(id, d) {
+  const c = S.cart.find(x => x.id === id);
+  const m = S.meds.find(x => x.id === id);
+  if (!c) return;
+  if (d > 0 && m && c.qty >= m.qty) return toast('Stock limit / Not enough stock', 'err');
+  c.qty += d;
+  if (c.qty <= 0) S.cart = S.cart.filter(x => x !== c);
+  drawCart();
+}
+
+function cartHtml() {
+  const items = S.cart.length
+    ? S.cart.map(c => `<div class="item"><div class="grow"><b>${esc(c.name)}</b>
+        <small>${money(c.price)} × ${c.qty} = ${money(c.price * c.qty)}</small></div>
+        <button class="ic" data-act="cart-dec" data-id="${c.id}">−</button>
+        <b class="qn">${c.qty}</b>
+        <button class="ic" data-act="cart-inc" data-id="${c.id}">＋</button>
+        <button class="ic" data-act="cart-rm" data-id="${c.id}">✖</button></div>`).join('')
+    : empty('Bill khali hai. Upar search karke dawai add karein');
+  return items + `<div id="tot">${totalsHtml()}</div>`;
+}
+
+function totals() {
+  const sub = S.cart.reduce((s, c) => s + c.price * c.qty, 0);
+  const disc = Number(S.disc) || 0;
+  const total = sub - disc;
+  const cash = Number(S.cash) || 0;
+  return {sub, disc, total, cash, change: cash - total};
+}
+
+function totalsHtml() {
+  const t = totals();
+  return `<div class="line"><span>Subtotal</span><b>${money(t.sub)}</b></div>
+    <div class="line"><span>Discount</span><b>- ${money(t.disc)}</b></div>
+    <div class="line big"><span>Total</span><b>${money(t.total)}</b></div>
+    <div class="line"><span>${t.change < 0 ? 'Cash kam hai' : 'Wapsi / Change'}</span>
+      <b class="${t.change < 0 ? 'neg' : ''}">${money(Math.abs(t.change))}</b></div>`;
+}
+
+function drawCart() { $('#cart').innerHTML = cartHtml(); }
+function drawTotals() { if ($('#tot')) $('#tot').innerHTML = totalsHtml(); }
+
+async function saveSale() {
+  if (!can('perm_sell')) return toast('Sell karne ki ijazat nahi / No permission', 'err');
+  if (!S.cart.length) return toast('Bill khali hai / Cart is empty', 'err');
+  const t = totals();
+  if (t.disc < 0) return toast('Discount negative nahi ho sakta', 'err');
+  if (t.disc > t.sub) return toast('Discount subtotal se zyada hai', 'err');
+  if (S.cash === '' || t.cash < t.total) return toast(`Cash kam hai. Total: ${money(t.total)}`, 'err');
+
+  await run(async () => {
+    const ids = S.cart.map(c => c.id);
+    const fresh = await q(sb.from('medicines').select('id,qty,name').in('id', ids));
+    for (const c of S.cart) {
+      const f = fresh.find(x => x.id === c.id);
+      if (!f || f.qty < c.qty) throw new Error(`Stock kam hai: ${c.name} (available ${f ? f.qty : 0})`);
+    }
+    const profit = S.cart.reduce((s, c) => s + (c.price - c.pq) * c.qty, 0) - t.disc;
+    const sale = await q(sb.from('sales').insert({
+      shop_id: S.user.id, staff_name: S.staff.name, total: t.total, discount: t.disc,
+      cash_received: t.cash, change_return: t.change, profit
+    }).select().single());
+    await q(sb.from('sale_items').insert(S.cart.map(c => ({
+      sale_id: sale.id, shop_id: S.user.id, medicine_id: c.id, medicine_name: c.name, qty: c.qty,
+      unit_price: c.price, purchase_price: c.pq, line_total: c.price * c.qty
+    }))));
+    for (const c of S.cart) {
+      const f = fresh.find(x => x.id === c.id);
+      await q(sb.from('medicines').update({qty: f.qty - c.qty}).eq('id', c.id));
+    }
+    await log('sold', `Bill ${money(t.total)} (${S.cart.length} items)`);
+    const wapsi = t.change;
+    S.cart = []; S.disc = ''; S.cash = '';
+    toast(`Bill saved ✔ Wapsi ${money(wapsi)}`);
+    await go('sale');
+  });
+}
+<div id="toasts"></div>
+<div id="loader"><div class="spin"></div><p>Please wait… / Kaam ho raha hai</p></div>/* ---------- HISTORY ---------- */
 async function pageHistory() {
   const day = S.hdate === undefined ? localDate() : S.hdate;
   let b = sb.from('sales').select('*').order('created_at', {ascending: false}).limit(300);
@@ -218,4 +686,273 @@ async function pageReports() {
     `<div class="seg">${['daily', 'weekly', 'monthly'].map(x =>
       `<button data-act="rep" data-p="${x}" class="${x === p ? 'on' : ''}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div>
     <div class="stats">
-      ${statCard('Sales',
+      ${statCard('Sales', money(sum(sales, 'total')), '💰')}
+      ${statCard('Profit', money(profit), '📈')}
+      ${statCard('Expenses', money(exp), '🧾', 'yel')}
+      ${statCard('Net profit', money(profit - exp), '✅')}
+    </div>
+    <h3 style="padding:0 16px">Best selling</h3>
+    ${top.length ? top.map(([n, c]) => `<div class="item"><div class="grow"><b>${esc(n)}</b></div><b>${c} pcs</b></div>`).join('') : empty('No sales in this period')}
+    <h3 style="padding:0 16px">Staff-wise sales</h3>
+    ${staffRows.length ? staffRows.map(([n, v]) => `<div class="item"><div class="grow"><b>${esc(n)}</b></div><b>${money(v)}</b></div>`).join('') : empty('No sales in this period')}`;
+}
+
+/* ---------- MORE MENU ---------- */
+function pageMore() {
+  const items = [
+    ['alerts', '🚨', 'Stock alerts', true],
+    ['buy', '📥', 'Purchase / Stock in', can('perm_edit')],
+    ['history', '🧾', 'Sales history', true],
+    ['expenses', '💸', 'Expenses', can('perm_reports')],
+    ['customers', '👥', 'Customers / Udhaar', can('perm_sell')],
+    ['suppliers', '🚚', 'Suppliers', can('perm_edit')],
+    ['settings', '⚙️', 'Settings & Staff', S.isOwner],
+    ['activity', '📜', 'Activity log', S.isOwner]
+  ];
+  return `<div class="hdr2"><h2>More</h2></div>
+    <div class="menu">${items.filter(i => i[3]).map(([s, i, l]) =>
+      `<button class="mi" data-act="sub" data-s="${s}"><span>${i}</span>${l}<em>›</em></button>`).join('')}</div>
+    <div style="padding:0 14px"><button class="btn danger" data-act="logout">Logout</button></div>`;
+}
+
+/* ---------- PURCHASE / STOCK IN ---------- */
+function pageBuy() {
+  if (!can('perm_edit')) return noPerm();
+  if (!S.meds.length) return hdr('Purchase / Stock in') + empty('Pehle dawai add karein / Add a medicine first');
+  return hdr('Purchase / Stock in') + `<div class="card">
+    <label>Medicine<select id="bm">${S.meds.map(m => `<option value="${m.id}">${esc(m.name)} (stock ${m.qty})</option>`).join('')}</select></label>
+    <label>Quantity *<input id="bq" type="number" inputmode="numeric" min="1"></label>
+    <label>Purchase price per unit (Rs) *<input id="bp" type="number" inputmode="decimal" step="any" min="0"></label>
+    <label>Supplier name<input id="bs"></label>
+    <button class="btn" data-act="buy-save">💾 Save stock</button>
+  </div>`;
+}
+
+async function buySave() {
+  const id = $('#bm').value, qty = Math.floor(Number($('#bq').value)), pp = Number($('#bp').value);
+  const sup = $('#bs').value.trim();
+  if (!(qty > 0)) return toast('Quantity 1 ya zyada honi chahiye', 'err');
+  if ($('#bp').value === '' || !(pp >= 0)) return toast('Purchase price enter karein', 'err');
+  await run(async () => {
+    const m = await q(sb.from('medicines').select('*').eq('id', id).single());
+    await q(sb.from('medicines').update({qty: m.qty + qty, purchase_price: pp}).eq('id', id));
+    await q(sb.from('purchases').insert({shop_id: S.user.id, medicine_id: id, medicine_name: m.name, qty,
+      purchase_price: pp, supplier_name: sup || null, staff_name: S.staff.name}));
+    if (sup) {
+      const s = await q(sb.from('suppliers').select('*').eq('name', sup).maybeSingle());
+      if (s) await q(sb.from('suppliers').update({payable: Number(s.payable) + qty * pp}).eq('id', s.id));
+      else await q(sb.from('suppliers').insert({shop_id: S.user.id, name: sup, payable: qty * pp}));
+    }
+    await log('stock in', `${m.name} +${qty} @ Rs.${pp}`);
+    toast('Stock added ✔');
+    await go('more', 'buy');
+  });
+}
+
+/* ---------- EXPENSES ---------- */
+async function pageExpenses() {
+  if (!can('perm_reports')) return noPerm();
+  const rows = await q(sb.from('expenses').select('*').order('created_at', {ascending: false}).limit(200));
+  return hdr('Expenses') +
+    `<button class="btn" style="margin:10px 14px;width:calc(100% - 28px)" data-act="exp-add">+ Add expense</button>` +
+    (rows.length ? rows.map(e => `<div class="item"><div class="grow"><b>${esc(e.title)}</b>
+      <small>${dt(e.created_at)} • ${esc(e.staff_name || '')}</small></div><b>${money(e.amount)}</b>
+      ${can('perm_delete') ? `<button class="ic" data-act="del" data-t="expenses" data-n="${esc(e.title)}" data-id="${e.id}">🗑️</button>` : ''}</div>`).join('')
+      : empty('Abhi koi expense nahi / No expenses yet'));
+}
+
+function expAdd() {
+  openForm('Add expense', [
+    {name: 'title', label: 'Kis cheez par? (rent, bijli, chai…) *', required: true},
+    {name: 'amount', label: 'Amount (Rs) *', type: 'number', inputmode: 'decimal', step: 'any', required: true, min: 1}
+  ], async v => {
+    await q(sb.from('expenses').insert({shop_id: S.user.id, title: v.title, amount: v.amount, staff_name: S.staff.name}));
+    await log('expense', `${v.title} ${money(v.amount)}`);
+    toast('Saved ✔');
+    await go(S.tab, S.sub);
+  });
+}
+
+/* ---------- CUSTOMERS / UDHAAR ---------- */
+async function pageCustomers() {
+  if (!can('perm_sell')) return noPerm();
+  const rows = await q(sb.from('customers').select('*').order('name'));
+  return hdr('Customers / Udhaar') +
+    `<button class="btn" style="margin:10px 14px;width:calc(100% - 28px)" data-act="cust-add">+ Add customer</button>` +
+    (rows.length ? rows.map(c => `<div class="item"><div class="grow"><b>${esc(c.name)}</b>
+      <small>${esc(c.phone || '')}</small>
+      <small>Udhaar balance: <b class="${c.udhaar > 0 ? 'neg' : ''}">${money(c.udhaar)}</b></small></div>
+      <button class="pill" data-act="bal" data-t="customers" data-f="udhaar" data-m="add" data-id="${c.id}">+ Udhaar</button>
+      <button class="pill" data-act="bal" data-t="customers" data-f="udhaar" data-m="pay" data-id="${c.id}">Paid</button>
+      ${can('perm_delete') ? `<button class="ic" data-act="del" data-t="customers" data-n="${esc(c.name)}" data-id="${c.id}">🗑️</button>` : ''}
+    </div>`).join('') : empty('Koi customer nahi / No customers yet'));
+}
+
+function custAdd() {
+  openForm('Add customer', [
+    {name: 'name', label: 'Name *', required: true},
+    {name: 'phone', label: 'Phone', type: 'tel'},
+    {name: 'udhaar', label: 'Opening udhaar (Rs)', type: 'number', inputmode: 'decimal', step: 'any'}
+  ], async v => {
+    await q(sb.from('customers').insert({shop_id: S.user.id, name: v.name, phone: v.phone, udhaar: v.udhaar}));
+    await log('customer added', v.name);
+    toast('Saved ✔');
+    await go(S.tab, S.sub);
+  });
+}
+
+/* generic balance change for customers (udhaar) and suppliers (payable) */
+async function balEntry(t, f, id, mode) {
+  const r = await run(() => q(sb.from(t).select('*').eq('id', id).single()));
+  if (!r) return;
+  const up = mode === 'add';
+  openForm(`${up ? 'Add amount' : 'Payment received'} — ${r.name}`,
+    [{name: 'amount', label: 'Amount (Rs) *', type: 'number', inputmode: 'decimal', step: 'any', required: true, min: 1}],
+    async v => {
+      const nb = up ? Number(r[f]) + v.amount : Number(r[f]) - v.amount;
+      if (nb < 0) throw new Error(`Payment balance se zyada hai. Balance: ${money(r[f])}`);
+      await q(sb.from(t).update({[f]: nb}).eq('id', id));
+      await log(`${t} ${up ? 'add' : 'payment'}`, `${r.name} ${money(v.amount)}`);
+      toast('Saved ✔');
+      await go(S.tab, S.sub);
+    });
+}
+
+/* ---------- SUPPLIERS ---------- */
+async function pageSuppliers() {
+  if (!can('perm_edit')) return noPerm();
+  const rows = await q(sb.from('suppliers').select('*').order('name'));
+  return hdr('Suppliers') +
+    `<button class="btn" style="margin:10px 14px;width:calc(100% - 28px)" data-act="sup-add">+ Add supplier</button>` +
+    (rows.length ? rows.map(s => `<div class="item"><div class="grow"><b>${esc(s.name)}</b>
+      <small>${esc(s.phone || '')}</small>
+      <small>Payable: <b class="${s.payable > 0 ? 'neg' : ''}">${money(s.payable)}</b></small></div>
+      <button class="pill" data-act="bal" data-t="suppliers" data-f="payable" data-m="pay" data-id="${s.id}">Paid</button>
+      ${can('perm_delete') ? `<button class="ic" data-act="del" data-t="suppliers" data-n="${esc(s.name)}" data-id="${s.id}">🗑️</button>` : ''}
+    </div>`).join('') : empty('Koi supplier nahi / No suppliers yet'));
+}
+
+function supAdd() {
+  openForm('Add supplier', [
+    {name: 'name', label: 'Supplier name *', required: true},
+    {name: 'phone', label: 'Phone', type: 'tel'},
+    {name: 'payable', label: 'Opening payable (Rs)', type: 'number', inputmode: 'decimal', step: 'any'}
+  ], async v => {
+    await q(sb.from('suppliers').insert({shop_id: S.user.id, name: v.name, phone: v.phone, payable: v.payable}));
+    await log('supplier added', v.name);
+    toast('Saved ✔');
+    await go(S.tab, S.sub);
+  });
+}
+
+/* ---------- SETTINGS (owner only) ---------- */
+async function pageSettings() {
+  if (!S.isOwner) return noPerm();
+  const staff = await q(sb.from('staff').select('*').order('name'));
+  const permsTxt = s => [s.perm_sell && 'Sell', s.perm_edit && 'Edit stock', s.perm_reports && 'Reports', s.perm_delete && 'Delete'].filter(Boolean).join(' • ') || 'No permissions';
+  return hdr('Settings') + `
+    <div class="card"><h3 style="margin-top:0">Shop info</h3>
+      <small>${esc(S.shop.name)} • ${esc(S.shop.owner_name)}</small>
+      <small>${esc(S.shop.phone || '')} ${esc(S.shop.city || '')}</small>
+      <button class="btn" data-act="shop-edit">Edit shop info</button>
+      <button class="btn ghost" data-act="pw">Change password</button>
+      <button class="btn ghost" data-act="backup">⬇ Backup (CSV download)</button>
+    </div>
+    <h3 style="padding:0 16px">Staff</h3>
+    <button class="btn" style="margin:0 14px;width:calc(100% - 28px)" data-act="staff-add">+ Add staff</button>
+    ${staff.length ? staff.map(s => `<div class="item"><div class="grow"><b>${esc(s.name)}</b><small>${permsTxt(s)}</small></div>
+      <button class="ic" data-act="staff-edit" data-id="${s.id}">✏️</button>
+      <button class="ic" data-act="del" data-t="staff" data-n="${esc(s.name)}" data-id="${s.id}">🗑️</button></div>`).join('')
+      : empty('No staff yet. Add staff above')}`;
+}
+
+function shopEdit() {
+  openForm('Edit shop', [
+    {name: 'name', label: 'Shop name *', value: S.shop.name, required: true},
+    {name: 'owner_name', label: 'Owner name *', value: S.shop.owner_name, required: true},
+    {name: 'phone', label: 'Phone', value: S.shop.phone},
+    {name: 'city', label: 'City', value: S.shop.city}
+  ], async v => {
+    const [updated] = await q(sb.from('shops').update(v).eq('id', S.user.id).select());
+    S.shop = updated;
+    toast('Saved ✔');
+    await go('more', 'settings');
+  });
+}
+
+function changePw() {
+  openForm('Change password', [{name: 'pw', label: 'New password (min 6) *', type: 'password', required: true}], async v => {
+    if (v.pw.length < 6) throw new Error('Password kam az kam 6 characters ka ho');
+    const {error} = await sb.auth.updateUser({password: v.pw});
+    if (error) throw new Error(error.message);
+    toast('Password changed ✔');
+  });
+}
+
+function staffForm(id) {
+  (async () => {
+    const s = id ? await run(() => q(sb.from('staff').select('*').eq('id', id).single())) : {};
+    if (!s) return;
+    openForm(id ? 'Edit staff' : 'Add staff', [
+      {name: 'name', label: 'Name *', value: s.name, required: true},
+      {name: 'pin', label: '4-digit PIN * (reset yahan se)', type: 'password', inputmode: 'numeric', value: s.pin || '', required: true, placeholder: '1234'},
+      {name: 'perm_sell', label: 'Can sell (bill banana)', type: 'check', value: s.perm_sell ?? true},
+      {name: 'perm_edit', label: 'Can add/edit medicines & stock', type: 'check', value: s.perm_edit ?? false},
+      {name: 'perm_reports', label: 'Can see reports / profit / expenses', type: 'check', value: s.perm_reports ?? false},
+      {name: 'perm_delete', label: 'Can delete', type: 'check', value: s.perm_delete ?? false}
+    ], async v => {
+      if (!/^\d{4}$/.test(v.pin)) throw new Error('PIN exactly 4 digits hona chahiye');
+      const row = {shop_id: S.user.id, name: v.name, pin: v.pin, perm_sell: v.perm_sell,
+        perm_edit: v.perm_edit, perm_reports: v.perm_reports, perm_delete: v.perm_delete};
+      if (id) await q(sb.from('staff').update(row).eq('id', id));
+      else await q(sb.from('staff').insert(row));
+      await log(id ? 'staff edited' : 'staff added', v.name);
+      toast('Saved ✔');
+      await go('more', 'settings');
+    });
+  })();
+}
+
+async function backup() {
+  await run(async () => {
+    const meds = await q(sb.from('medicines').select('*').order('name'));
+    csvFile('medihisab-medicines.csv', [['Name', 'Company', 'Batch', 'Expiry', 'Qty', 'Purchase', 'Sell'],
+      ...meds.map(m => [m.name, m.company, m.batch, m.expiry, m.qty, m.purchase_price, m.sell_price])]);
+    const sales = await q(sb.from('sales').select('created_at,staff_name,total,discount,cash_received,profit').order('created_at'));
+    csvFile('medihisab-sales.csv', [['Date', 'Staff', 'Total', 'Discount', 'Cash', 'Profit'],
+      ...sales.map(s => [dt(s.created_at), s.staff_name, s.total, s.discount, s.cash_received, s.profit])]);
+    toast('Backup download ho raha hai ✔');
+  });
+}
+
+function csvFile(name, rows) {
+  const csv = rows.map(r => r.map(c => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], {type: 'text/csv;charset=utf-8'}));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/* ---------- ACTIVITY LOG (owner only) ---------- */
+async function pageActivity() {
+  if (!S.isOwner) return noPerm();
+  const rows = await q(sb.from('activity_log').select('*').order('created_at', {ascending: false}).limit(200));
+  return hdr('Activity log') + (rows.length
+    ? rows.map(r => `<div class="item"><div class="grow"><b>${esc(r.staff_name)}</b> — ${esc(r.action)}
+        <small>${esc(r.details || '')}</small><small>${dt(r.created_at)}</small></div></div>`).join('')
+    : empty('Abhi koi activity nahi / No activity yet'));
+}
+
+/* ---------- start ---------- */
+(async () => {
+  const {data: {session}} = await sb.auth.getSession();
+  if (!session) { authView('login'); return; }
+  S.user = session.user;
+  const ok = await run(afterAuth);
+  if (ok === null && !S.shop) authView('login');
+})();
+</script>
+</body>
+</html>
