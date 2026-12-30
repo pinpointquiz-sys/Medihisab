@@ -146,7 +146,8 @@ window.fetch = async (url, opts = {}) => {
     queue.push({url: String(url), method, headers: opts.headers, body});
     localStorage.setItem('writeQueue', JSON.stringify(queue));
     let fake = [];
-    try { const o = JSON.parse(body); fake = Array.isArray(o) ? o : [o]; } catch (err) {}
+    try { const o = JSON.parse(opts.body); fake = Array.isArray(o) ? o : [o]; } catch (e) {}
+fake.forEach(x => { if (!x.id) x.id = 'offline-' + Date.now(); if (!x.created_at) x.created_at = new Date().toISOString(); });
     try {
   const tbl = String(url).split('/rest/v1/')[1].split('?')[0];
   for (let i = 0; i < localStorage.length; i++) {
