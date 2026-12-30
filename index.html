@@ -942,7 +942,7 @@ function custAdd() {
 
 /* generic balance change for customers (udhaar) and suppliers (payable) */
 async function balEntry(t, f, id, mode) {
-  const r = await run(() => q(sb.from(t).select('*').eq('id', id).single()));
+  const r = await run(() => q(sb.from(t).select('*').eq('id', id).maybeSingle()));
   if (!r) return;
   const up = mode === 'add';
   openForm(`${up ? 'Add amount' : 'Payment received'} — ${r.name}`,
