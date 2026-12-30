@@ -57,4 +57,165 @@ input:focus,select:focus{outline:none;border-color:var(--g3)}
 .badge.exp{background:var(--red)}
 .badge.low{background:var(--yel)}
 .badge.warn{background:#e58a00}
-.line{displ
+.line{displ<script>
+const SUPABASE_URL = 'https://nwhtngqybdtuzqdpnqj.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_AxUDOBhK-qEiwvtfkDZQiw_Fcx8cft4';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const app = document.getElementById('app');
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money = n => 'Rs. ' + Number(n || 0).toLocaleString('en-PK', {maximumFractionDigits: 2});
+const localDate = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const fmtDate = d => d ? String(d).slice(0, 10).split('-').reverse().join('-') : '-';
+const dt = d => { const x = new Date(d); return fmtDate(localDate(x)) + ' ' + x.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'}); };
+const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 864e5);
+const sum = (arr, k) => arr.reduce((t, x) => t + Number(x[k] || 0), 0);
+const statCard = (l, v, i, c = '') => `<div class="stat ${c}"><span>${i}</span><small>${l}</small><b>${v}</b></div>`;
+const empty = m => `<div class="empty">📭<p>${m}</p></div>`;
+const noPerm = () => `<div class="empty">🔒<p>Aapko ijazat nahi hai / No permission. Owner se poochein.</p></div>`;
+const hdr = t => `<div class="hdr2">${S.sub ? '<button class="back" data-act="back">←</button>' : ''}<h2>${t}</h2></div>`;
+const can = p => !!(S.staff && S.staff[p]);
+
+function toast(msg, type = 'ok') {
+  const t = document.createElement('div');
+  t.className = 'toast ' + (type === 'err' ? 'err' : '');
+  t.textContent = msg;
+  $('#toasts').appendChild(t);
+  setTimeout(() => t.remove(), 3500);
+}
+
+let busy = 0;
+function loader(on) {
+  busy = Math.max(0, busy + (on ? 1 : -1));
+  $('#loader').classList.toggle('show', busy > 0);
+}
+
+async function run(fn) {
+  if (!navigator.onLine) { toast('Internet nahi hai / No internet connection', 'err'); return null; }
+  loader(true);
+  try { return await fn(); }
+  catch (e) { console.error(e); toast(e.message || String(e), 'err'); return null; }
+  finally { loader(false); }
+}
+
+async function q(p) {
+  const {data, error} = await p;
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+async function log(action, details) {
+  try {
+    await sb.from('activity_log').insert({shop_id: S.user.id, staff_name: S.staff?.name || '-', action, details});
+  } catch (e) {}
+}
+
+window.addEventListener('offline', () => toast('Internet band hai / You are offline', 'err'));
+window.addEventListener('online', () => toast('Internet wapas aa gaya / Back online'));
+
+/* ---------- state ---------- */
+const blank = () => ({user: null, shop: null, staff: null, isOwner: false, staffList: [], tab: 'home', sub: null,
+  meds: [], cart: [], disc: '', cash: '', sq: '', mq: '', period: 'daily', hdate: undefined});
+let S = blank();
+
+async function loadMeds() {
+  S.meds = await q(sb.from('medicines').select('*').order('name'));
+}
+
+/* ---------- modal + form ---------- */
+function modal(html) {
+  const m = document.createElement('div');
+  m.className = 'modal';
+  m.innerHTML = html;
+  document.body.appendChild(m);
+  m.addEventListener('click', e => { if (e.target === m || e.target.closest('[data-close]')) m.remove(); });
+  return m;
+}
+
+function fieldHtml(f) {
+  if (f.type === 'check') return `<label class="chk"><input type="checkbox" data-f="${f.name}" ${f.value ? 'checked' : ''}> ${esc(f.label)}</label>`;
+  return `<label>${esc(f.label)}<input data-f="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}"` +
+    (f.inputmode ? ` inputmode="${f.inputmode}"` : '') + (f.step ? ` step="${f.step}"` : '') +
+    (f.placeholder ? ` placeholder="${esc(f.placeholder)}"` : '') + (f.min !== undefined ? ` min="${f.min}"` : '') + `></label>`;
+}
+
+function openForm(title, fields, onSave) {
+  const m = modal(`<div class="sheet"><h3>${esc(title)}</h3>${fields.map(fieldHtm/* ---------- HISTORY ---------- */
+async function pageHistory() {
+  const day = S.hdate === undefined ? localDate() : S.hdate;
+  let b = sb.from('sales').select('*').order('created_at', {ascending: false}).limit(300);
+  if (day) {
+    const s = new Date(day + 'T00:00:00');
+    b = b.gte('created_at', s.toISOString()).lt('created_at', new Date(s.getTime() + 864e5).toISOString());
+  }
+  const rows = await q(b);
+  return hdr('Sales history') +
+    `<div class="card"><label>Date (khali chhodein = sab)<input type="date" data-in="hdate" value="${day}"></label></div>` +
+    (rows.length
+      ? rows.map(s => `<div class="item pick" data-act="sale-detail" data-id="${s.id}">
+          <div class="grow"><b>${money(s.total)}</b><small>${dt(s.created_at)} • ${esc(s.staff_name || '-')}</small></div><span>›</span></div>`).join('')
+      : empty('Is din koi bill nahi / No bills'));
+}
+
+async function saleDetail(id) {
+  const s = await run(() => q(sb.from('sales').select('*, sale_items(*)').eq('id', id).single()));
+  if (!s) return;
+  const m = modal(`<div class="sheet"><h3>Bill • ${dt(s.created_at)}</h3><small>By ${esc(s.staff_name || '-')}</small>
+    <div style="margin-top:10px">
+      ${s.sale_items.map(i => `<div class="line"><span>${esc(i.medicine_name)} × ${i.qty}</span><b>${money(i.line_total)}</b></div>`).join('')}
+      <div class="line"><span>Discount</span><b>${money(s.discount)}</b></div>
+      <div class="line big"><span>Total</span><b>${money(s.total)}</b></div>
+      <div class="line"><span>Cash / Wapsi</span><b>${money(s.cash_received)} / ${money(s.change_return)}</b></div>
+    </div>
+    <div class="row">
+      ${can('perm_delete') ? '<button class="btn danger" data-del>Delete bill</button>' : ''}
+      <button class="btn ghost" data-close>Close</button>
+    </div></div>`);
+  m.querySelector('[data-del]')?.addEventListener('click', () => saleDelete(id, m));
+}
+
+async function saleDelete(id, m) {
+  if (!confirm('Delete this bill? Stock will be restored.')) return;
+  const ok = await run(async () => {
+    const s = await q(sb.from('sales').select('*, sale_items(*)').eq('id', id).single());
+    for (const i of s.sale_items) {
+      if (!i.medicine_id) continue;
+      const med = await q(sb.from('medicines').select('qty').eq('id', i.medicine_id).maybeSingle());
+      if (med) await q(sb.from('medicines').update({qty: med.qty + i.qty}).eq('id', i.medicine_id));
+    }
+    await q(sb.from('sales').delete().eq('id', id));
+    await log('deleted bill', money(s.total));
+    toast('Bill deleted, stock restored ✔');
+  });
+  if (ok !== null) { m.remove(); go(S.tab, S.sub); }
+}
+
+/* ---------- REPORTS ---------- */
+async function pageReports() {
+  if (!can('perm_reports')) return noPerm();
+  const p = S.period || 'daily';
+  const now = new Date();
+  const midnight = new Date(localDate(now) + 'T00:00:00');
+  const from = p === 'daily' ? midnight
+    : p === 'weekly' ? new Date(midnight.getTime() - 6 * 864e5)
+    : new Date(now.getFullYear(), now.getMonth(), 1);
+  const [sales, exps] = await Promise.all([
+    q(sb.from('sales').select('total,profit,staff_name,sale_items(medicine_name,qty)').gte('created_at', from.toISOString())),
+    q(sb.from('expenses').select('amount').gte('created_at', from.toISOString()))
+  ]);
+  const byStaff = {}, best = {};
+  sales.forEach(s => {
+    const k = s.staff_name || '-';
+    byStaff[k] = (byStaff[k] || 0) + Number(s.total);
+    s.sale_items.forEach(i => { best[i.medicine_name] = (best[i.medicine_name] || 0) + i.qty; });
+  });
+  const top = Object.entries(best).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const staffRows = Object.entries(byStaff).sort((a, b) => b[1] - a[1]);
+  const profit = sum(sales, 'profit'), exp = sum(exps, 'amount');
+  return hdr('Reports') +
+    `<div class="seg">${['daily', 'weekly', 'monthly'].map(x =>
+      `<button data-act="rep" data-p="${x}" class="${x === p ? 'on' : ''}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}</div>
+    <div class="stats">
+      ${statCard('Sales',
