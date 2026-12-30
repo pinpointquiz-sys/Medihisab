@@ -161,7 +161,16 @@ const blank = () => ({user: null, shop: null, staff: null, isOwner: false, staff
 let S = blank();
 
 async function loadMeds() {
-  S.meds = await q(sb.from('medicines').select('*').order('name'));
+  const key = 'mh_meds_' + (S.user?.id || 'x');
+  if (navigator.onLine) {
+    try {
+      S.meds = await q(sb.from('medicines').select('*').order('name'));
+      localStorage.setItem(key, JSON.stringify(S.meds));
+      return;
+    } catch (e) { console.error(e); }
+  }
+  const c = localStorage.getItem(key);
+  S.meds = c ? JSON.parse(c) : (S.meds || []);
 }
 
 /* ---------- modal + form ---------- */
