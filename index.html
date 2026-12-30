@@ -724,6 +724,7 @@ async function saveSale() {
     staff_name: S.staff.name, created_at: new Date().toISOString()};
   if (!navigator.onLine) {
     const qq = getQueue(); qq.push(p); setQueue(qq);
+        saveLocalBill({id: 'local-' + Date.now(), created_at: new Date().toISOString(), total: t.total, discount: t.disc, cash_received: t.cash, change_return: t.change, staff_name: S.staff.name, sale_items: S.cart.map(c => ({medicine_name: c.name, qty: c.qty, line_total: c.price * c.qty}))});
     for (const c of p.cart) {
       const m = S.meds.find(x => x.id === c.id);
       if (m) m.qty = Math.max(0, m.qty - c.qty);
