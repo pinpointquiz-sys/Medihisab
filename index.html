@@ -133,7 +133,7 @@ function loader(on) {
 }
 
 async function run(fn) {
-  if (!navigator.onLine) { toast('Internet nahi hai / No internet connection', 'err'); return null; }
+ //if (!navigator.onLine) { toast('Internet nahi hai / No internet connection', 'err'); return null; }
   loader(true);
   try { return await fn(); }
   catch (e) { console.error(e); toast(e.message || String(e), 'err'); return null; }
@@ -323,7 +323,9 @@ async function startApp() {
     </nav>`;
   await go('home');
 }
-
+let _off=false;
+setInterval(()=>{try{if(S&&S.shop)localStorage.setItem('mhc',JSON.stringify(S))}catch(e){}},2000);
+setInterval(async()=>{if(_off||navigator.onLine||document.querySelector('.bnav'))return;try{const c=JSON.parse(localStorage.getItem('mhc'));if(c&&c.shop){_off=true;Object.assign(S,c);await startApp()}}catch(e){}},1000);
 const views = {
   home: pageHome, meds: pageMeds, sale: pageSale, reports: pageReports, more: pageMore,
   alerts: pageAlerts, buy: pageBuy, history: pageHistory, expenses: pageExpenses,
