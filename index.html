@@ -589,7 +589,45 @@ function totalsHtml() {
 
 function drawCart() { $('#cart').innerHTML = cartHtml(); }
 function drawTotals() { if ($('#tot')) $('#tot').innerHTML = totalsHtml(); }
+const qKey = () => 'mh_queue_' + (S.user?.id || 'x');
+const getQueue = () => { try { return JSON.parse(localStorage.getItem(qKey())) || []; } catch (e) { return []; } };
+const setQueue = x => localStorage.setItem(qKey(), JSON.stringify(x));
 
+async function pushSale(p, strict) {
+  const ids = p.cart.map(c => c.id);
+  const fresh = await q(sb.from('medicines').select('id,qty,name').in('id', ids));
+  for (const c of p.cart) {
+    const f = fresh.find(x => x.id === c.id);
+    if (strict && (!f || f.qty < c.qty)) throw new Error(`Stock kam hai: ${c.name} (available ${f ? f.qty : 0})`);
+  }
+  const sale = await q(sb.from('sales').insert({
+    shop_id: S.user.id, staff_name: p.staff_name, total: p.total, discount: p.disc,
+    cash_received: p.cash, change_return: p.change, profit: p.profit, created_at: p.created_at
+  }).select().single());
+  await q(sb.from('sale_items').insert(p.cart.map(c => ({
+    sale_id: sale.id, shop_id: S.user.id, medicine_id: c.id, medicine_name: c.name, qty: c.qty,
+    unit_price: c.price, purchase_price: c.pq, line_total: c.price * c.qty
+  }))));
+  for (const c of p.cart) {
+    const f = fresh.find(x => x.id === c.id);
+    if (f) await q(sb.from('medicines').update({qty: Math.max(0, f.qty - c.qty)}).eq('id', c.id));
+  }
+}
+
+let syncing = false;
+async function syncQueue() {
+  if (syncing || !navigator.onLine || !S.user) return;
+  const list = getQueue();
+  if (!list.length) return;
+  syncing = true;
+  try {
+    while (list.length) { await pushSale(list[0], false); list.shift(); setQueue(list); }
+    toast('Offline bills upload ho gaye ✔');
+    await go(S.tab, S.sub);
+  } catch (e) { console.error(e); }
+  finally { syncing = false; }
+}
+window.addEventListener('online', () => setTimeout(syncQueue, 1500));
 async function saveSale() {
   if (!can('perm_sell')) return toast('Sell karne ki ijazat nahi / No permission', 'err');
   if (!S.cart.length) return toast('Bill khali hai / Cart is empty', 'err');
@@ -598,27 +636,24 @@ async function saveSale() {
   if (t.disc > t.sub) return toast('Discount subtotal se zyada hai', 'err');
   if (S.cash === '' || t.cash < t.total) return toast(`Cash kam hai. Total: ${money(t.total)}`, 'err');
 
+  const p = {cart: JSON.parse(JSON.stringify(S.cart)), disc: t.disc,
+    total: t.total, cash: t.cash, change: t.change,
+    profit: S.cart.reduce((s, c) => s + (c.price - c.pq) * c.qty, 0) - t.disc,
+    staff_name: S.staff.name, created_at: new Date().toISOString()};
+  if (!navigator.onLine) {
+    const qq = getQueue(); qq.push(p); setQueue(qq);
+    for (const c of p.cart) {
+      const m = S.meds.find(x => x.id === c.id);
+      if (m) m.qty = Math.max(0, m.qty - c.qty);
+    }
+    const wapsi = t.change;
+    S.cart = []; S.disc = ''; S.cash = '';
+    toast(`Bill phone mein save ✔ Net aane par upload hoga. Wapsi ${money(wapsi)}`);
+    await go('sale');
+    return;
+  }
   await run(async () => {
-    const ids = S.cart.map(c => c.id);
-    const fresh = await q(sb.from('medicines').select('id,qty,name').in('id', ids));
-    for (const c of S.cart) {
-      const f = fresh.find(x => x.id === c.id);
-      if (!f || f.qty < c.qty) throw new Error(`Stock kam hai: ${c.name} (available ${f ? f.qty : 0})`);
-    }
-    const profit = S.cart.reduce((s, c) => s + (c.price - c.pq) * c.qty, 0) - t.disc;
-    const sale = await q(sb.from('sales').insert({
-      shop_id: S.user.id, staff_name: S.staff.name, total: t.total, discount: t.disc,
-      cash_received: t.cash, change_return: t.change, profit
-    }).select().single());
-    await q(sb.from('sale_items').insert(S.cart.map(c => ({
-      sale_id: sale.id, shop_id: S.user.id, medicine_id: c.id, medicine_name: c.name, qty: c.qty,
-      unit_price: c.price, purchase_price: c.pq, line_total: c.price * c.qty
-    }))));
-    for (const c of S.cart) {
-      const f = fresh.find(x => x.id === c.id);
-      await q(sb.from('medicines').update({qty: f.qty - c.qty}).eq('id', c.id));
-    }
-    await log('sold', `Bill ${money(t.total)} (${S.cart.length} items)`);
+    await pushSale(p, true);
     const wapsi = t.change;
     S.cart = []; S.disc = ''; S.cash = '';
     toast(`Bill saved ✔ Wapsi ${money(wapsi)}`);
