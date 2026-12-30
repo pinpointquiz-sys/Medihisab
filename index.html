@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MediHisab</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+body{font-family:sans-serif;background:#f4f6f8;margin:0;padding:16px}
+.card{background:#fff;padding:16px;border-radius:12px;margin-bottom:12px;box-shadow:0 1px 4px #0002}
+input,button{width:100%;padding:12px;margin:6px 0;border-radius:8px;border:1px solid #ccc;box-sizing:border-box;font-size:16px}
+button{background:#0a7d4f;color:#fff;border:none;font-weight:bold}
+button.red{background:#c0392b}
+button.grey{background:#555}
+h2{margin:4px 0 12px}
+.small{color:#666;font-size:14px}
+</style>
+</head>
+<body>
+
+<div id="auth" class="card">
+  <h2>MediHisab Login</h2>
+  <input id="email" type="email" placeholder="Email">
+  <input id="password" type="password" placeholder="Password">
+  <button onclick="login()">Login</button>
+  <button class="grey" onclick="signup()">New Account Banao (Signup)</button>
+  <p id="authMsg" class="small"></p>
+</div>
+
+<div id="app" style="display:none">
+  <div class="card">
+    <h2>Medicine Add Karo</h2>
+    <input id="name" placeholder="Medicine name, maslan Panadol">
+    <input id="batch" placeholder="Batch number">
+    <input id="expiry" type="date">
+    <input id="qty" type="number" placeholder="Quantity">
+    <input id="sell_price" type="number" placeholder="Sell price">
+    <button onclick="addMedicine()">Save Karo</button>
+    <p id="msg" class="small"></p>
+  </div>
+
+  <div class="card">
+    <h2>Meri Medicines</h2>
+    <div id="list">Loading...</div>
+  </div>
+
+  <button class="red" onclick="logout()">Logout</button>
+</div>
+
+<script>
+const supabaseClient = supabase.createClient(
+  "https://nwhtngqybdtuzqdpnqj.supabase.co",
+  "sb_publishable_AxUDOBhK-qEiwvtfkDZQiw_Fcx8cft4"
+);
+
+async function signup(){
+  const {error} = await supabaseClient.auth.signUp({
+    email: email.value, password: password.value
+  });
+  authMsg.textContent = error ? error.message :
+    "Account ban gaya. Ab Login dabao. Agar email confirm ka bole to apni email check karo.";
+}
+
+async function login(){
+  const {error} = await supabaseClient.auth.signInWithPassword({
+    email: email.value, password: password.value
+  });
+  if(error) authMsg.textContent = error.message;
+  else showApp();
+}
+
+async function logout(){
+  await supabaseClient.auth.signOut();
+  location.reload();
+}
+
+async function showApp(){
+  auth.style.display = "none";
+  app.style.display = "block";
+  loadMedicines();
+}
+
+async function addMedicine(){
+  const {error} = await supabaseClient.from("medicines").insert({
+    name: name.value,
+    batch: batch.value,
+    expiry: expiry.value || null,
+    qty: Number(qty.value) || 0,
+    sell_price: Number(sell_price.value) || 0
+  });
+  if(error){ msg.textContent = error.message; return; }
+ 
