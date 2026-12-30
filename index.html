@@ -96,7 +96,7 @@ input:focus,select:focus{outline:none;border-color:var(--g3)}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 </style>
 </head>
-<body>
+<body><script>window.addEventListener('error',e=>{document.body.innerHTML='<pre style="color:red;padding:20px;white-space:pre-wrap;font-size:18px">'+e.message+' line '+e.lineno+'</pre>'})</script>
 <div id="app"></div><script>
 const SUPABASE_URL = 'https://nwhtngqybdtuzqdpnqj.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_AxUDOBhK-qEiwvtfkDZQiw_Fcx8cft4';
