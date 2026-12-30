@@ -137,6 +137,7 @@ window.fetch = async (url, opts = {}) => {
   }
 };
 window.addEventListener('online', replayQueue);
+  const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const app = document.getElementById('app');
 
 /* ---------- helpers ---------- */
