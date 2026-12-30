@@ -332,8 +332,8 @@ async function startApp() {
     </nav>`;
   await go('home');
 }
-let _off=false;
-setInterval(()=>{try{if(S&&S.shop)localStorage.setItem('mhc',JSON.stringify(S))}catch(e){}},2000);
+ let _off=false;
+setInterval(()=>{try{if(S&&S.shop&&navigator.onLine){const{meds,...rest}=S;localStorage.setItem('mhc',JSON.stringify(rest))}}catch(e){}},2000);
 setInterval(async()=>{if(_off||navigator.onLine||document.querySelector('.bnav'))return;try{const c=JSON.parse(localStorage.getItem('mhc'));if(c&&c.shop){_off=true;Object.assign(S,c);await startApp()}}catch(e){}},1000);
 const views = {
   home: pageHome, meds: pageMeds, sale: pageSale, reports: pageReports, more: pageMore,
@@ -401,10 +401,15 @@ function stockBadge(m) {
 /* ---------- HOME ---------- */
 async function pageHome() {
   const start = new Date(localDate() + 'T00:00:00').toISOString();
-  const [sales, exps] = await Promise.all([
-    q(sb.from('sales').select('total,profit').gte('created_at', start)),
-    q(sb.from('expenses').select('amount').gte('created_at', start))
-  ]);
+  let sales = [], exps = [];
+  if (navigator.onLine) {
+    try {
+      [sales, exps] = await Promise.all([
+        q(sb.from('sales').select('total,profit').gte('created_at', start)),
+        q(sb.from('expenses').select('amount').gte('created_at', start))
+      ]);
+    } catch (e) { console.error(e); }
+  }
   const t = localDate();
   const low = S.meds.filter(m => m.qty <= m.low_alert).length;
   const soon = S.meds.filter(m => m.expiry && daysBetween(t, m.expiry) >= 0 && daysBetween(t, m.expiry) <= 30).length;
@@ -672,6 +677,7 @@ async function saleDelete(id, m) {
 /* ---------- REPORTS ---------- */
 async function pageReports() {
   if (!can('perm_reports')) return noPerm();
+  if (!navigator.onLine) return hdr('Reports') + empty('Internet nahi hai. Reports online hone par dikhengi / Reports need internet');
   const p = S.period || 'daily';
   const now = new Date();
   const midnight = new Date(localDate(now) + 'T00:00:00');
