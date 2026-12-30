@@ -1083,7 +1083,122 @@ async function pageActivity() {
         <small>${esc(r.details || '')}</small><small>${dt(r.created_at)}</small></div></div>`).join('')
     : empty('Abhi koi activity nahi / No activity yet'));
 }
+/* ---------- offline lists (paste once) ---------- */
+const lk = t => 'mh_local_' + t + '_' + S.user.id;
+const localList = t => JSON.parse(localStorage.getItem(lk(t)) || '[]');
+function localAdd(t, row) {
+  const a = localList(t);
+  a.unshift({...row, id: 'local-' + Date.now(), created_at: new Date().toISOString()});
+  localStorage.setItem(lk(t), JSON.stringify(a.slice(0, 500)));
+}
 
+async function loadMeds() {
+  const key = 'mh_meds_' + (S.user?.id || 'x');
+  if (navigator.onLine) {
+    try {
+      S.meds = await q(sb.from('medicines').select('*').order('name'));
+      localStorage.setItem(key, JSON.stringify(S.meds));
+      localStorage.removeItem(lk('medicines'));
+      return;
+    } catch (e) { console.error(e); }
+  }
+  const c = localStorage.getItem(key);
+  S.meds = [...localList('medicines'), ...(c ? JSON.parse(c) : (S.meds || []))];
+}
+
+async function pageCustomers() {
+  if (!can('perm_sell')) return noPerm();
+  let server = [];
+  try {
+    server = await q(sb.from('customers').select('*').order('name'));
+    if (navigator.onLine) localStorage.removeItem(lk('customers'));
+  } catch (e) {}
+  const rows = [...localList('customers'), ...server];
+  return hdr('Customers / Udhaar') +
+    `<button class="btn" style="margin:10px 14px;width:calc(100% - 28px)" data-act="cust-add">+ Add customer</button>` +
+    (rows.length ? rows.map(c => `<div class="item"><div class="grow"><b>${esc(c.name)}</b>
+      <small>${esc(c.phone || '')}</small>
+      <small>Udhaar balance: <b class="${c.udhaar > 0 ? 'neg' : ''}">${money(c.udhaar)}</b></small></div>
+      <button class="pill" data-act="bal" data-t="customers" data-f="udhaar" data-m="add" data-id="${c.id}">+ Udhaar</button>
+      <button class="pill" data-act="bal" data-t="customers" data-f="udhaar" data-m="pay" data-id="${c.id}">Paid</button>
+      ${can('perm_delete') ? `<button class="ic" data-act="del" data-t="customers" data-n="${esc(c.name)}" data-id="${c.id}">🗑️</button>` : ''}
+    </div>`).join('') : empty('Koi customer nahi / No customers yet'));
+}
+
+function custAdd() {
+  openForm('Add customer', [
+    {name: 'name', label: 'Name *', required: true},
+    {name: 'phone', label: 'Phone', type: 'tel'},
+    {name: 'udhaar', label: 'Opening udhaar (Rs)', type: 'number', inputmode: 'decimal', step: 'any'}
+  ], async v => {
+    await q(sb.from('customers').insert({shop_id: S.user.id, name: v.name, phone: v.phone, udhaar: v.udhaar}));
+    if (!navigator.onLine) localAdd('customers', {shop_id: S.user.id, name: v.name, phone: v.phone, udhaar: v.udhaar});
+    await log('customer added', v.name);
+    toast('Saved ✔');
+    await go(S.tab, S.sub);
+  });
+}
+
+async function pageSuppliers() {
+  if (!can('perm_edit')) return noPerm();
+  let server = [];
+  try {
+    server = await q(sb.from('suppliers').select('*').order('name'));
+    if (navigator.onLine) localStorage.removeItem(lk('suppliers'));
+  } catch (e) {}
+  const rows = [...localList('suppliers'), ...server];
+  return hdr('Suppliers') +
+    `<button class="btn" style="margin:10px 14px;width:calc(100% - 28px)" data-act="sup-add">+ Add supplier</button>` +
+    (rows.length ? rows.map(s => `<div class="item"><div class="grow"><b>${esc(s.name)}</b>
+      <small>${esc(s.phone || '')}</small>
+      <small>Payable: <b class="${s.payable > 0 ? 'neg' : ''}">${money(s.payable)}</b></small></div>
+      <button class="pill" data-act="bal" data-t="suppliers" data-f="payable" data-m="pay" data-id="${s.id}">Paid</button>
+      ${can('perm_delete') ? `<button class="ic" data-act="del" data-t="suppliers" data-n="${esc(s.name)}" data-id="${s.id}">🗑️</button>` : ''}
+    </div>`).join('') : empty('Koi supplier nahi / No suppliers yet'));
+}
+
+function supAdd() {
+  openForm('Add supplier', [
+    {name: 'name', label: 'Supplier name *', required: true},
+    {name: 'phone', label: 'Phone', type: 'tel'},
+    {name: 'payable', label: 'Opening payable (Rs)', type: 'number', inputmode: 'decimal', step: 'any'}
+  ], async v => {
+    await q(sb.from('suppliers').insert({shop_id: S.user.id, name: v.name, phone: v.phone, payable: v.payable}));
+    if (!navigator.onLine) localAdd('suppliers', {shop_id: S.user.id, name: v.name, phone: v.phone, payable: v.payable});
+    await log('supplier added', v.name);
+    toast('Saved ✔');
+    await go(S.tab, S.sub);
+  });
+}
+
+function medForm(id) {
+  const m = id ? S.meds.find(x => x.id === id) : {};
+  openForm(id ? 'Edit medicine' : 'Add medicine', [
+    {name: 'name', label: 'Name *', value: m.name, required: true},
+    {name: 'company', label: 'Generic / Company', value: m.company},
+    {name: 'batch', label: 'Batch', value: m.batch},
+    {name: 'expiry', label: 'Expiry date', type: 'date', value: m.expiry},
+    {name: 'qty', label: 'Quantity *', type: 'number', inputmode: 'numeric', value: m.qty ?? 0, required: true, min: 0},
+    {name: 'purchase_price', label: 'Purchase price (Rs)', type: 'number', inputmode: 'decimal', step: 'any', value: m.purchase_price ?? 0, min: 0},
+    {name: 'sell_price', label: 'Sell price (Rs) *', type: 'number', inputmode: 'decimal', step: 'any', value: m.sell_price ?? '', required: true, min: 0},
+    {name: 'low_alert', label: 'Low-stock alert level', type: 'number', inputmode: 'numeric', value: m.low_alert ?? 10, min: 0}
+  ], async v => {
+    const row = {shop_id: S.user.id, name: v.name, company: v.company, batch: v.batch, expiry: v.expiry || null,
+      qty: Math.floor(v.qty), purchase_price: v.purchase_price, sell_price: v.sell_price, low_alert: Math.floor(v.low_alert)};
+    if (id) {
+      await q(sb.from('medicines').update(row).eq('id', id));
+      await log('edited medicine', v.name);
+    } else {
+      await q(sb.from('medicines').insert(row));
+      if (!navigator.onLine) localAdd('medicines', row);
+      await log('added medicine', `${v.name} (qty ${row.qty})`);
+    }
+    toast('Saved ✔');
+    await go(S.tab, S.sub);
+  });
+}
+
+/* ---------- start ---------- */
 /* ---------- start ---------- */
 (async () => {
   const {data: {session}} = await sb.auth.getSession();
