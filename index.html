@@ -1589,7 +1589,358 @@ window.addEventListener('online', () => {
   const n = waList().length;
   if (n) toast(`${n} WhatsApp bill bhejne baki hain. More > Pending WhatsApp`);
 });
+/* ===== ADD-ON: DAILY CLOSING (paste once, above start) ===== */
+const blankCL = date => ({date, id: null, ready: false, bills: [], exps: [], staff: [], opd: '', liberty: '', staffNames: [], monthOthers: 0});
+let CL = blankCL(localDate());
+let MONTH_SEL = null;
 
+const clDraftKey = d => 'mh_cl_draft_' + (S.user?.id || 'x') + '_' + d;
+function saveDraft() {
+  try { localStorage.setItem(clDraftKey(CL.date), JSON.stringify({bills: CL.bills, exps: CL.exps, staff: CL.staff, opd: CL.opd, liberty: CL.liberty})); } catch (e) {}
+}
+const nextMonth = ym => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10); };
+
+async function monthOtherExp(date) {
+  if (!navigator.onLine) return 0;
+  const ym = date.slice(0, 7);
+  const rows = await q(sb.from('daily_closings').select('expenses_total').gte('close_date', ym + '-01').lt('close_date', nextMonth(ym)).neq('close_date', date));
+  return sum(rows, 'expenses_total');
+}
+
+async function loadClosing(date) {
+  CL = blankCL(date);
+  CL.staffNames = (S.staffList || []).map(s => s.name);
+  if (navigator.onLine) {
+    try {
+      const names = await q(sb.from('staff').select('name').eq('shop_id', S.user.id).order('name'));
+      CL.staffNames = names.map(s => s.name);
+      const row = await q(sb.from('daily_closings').select('*').eq('close_date', date).maybeSingle());
+      if (row) {
+        const [b, e, s] = await Promise.all([
+          q(sb.from('closing_bills').select('*').eq('closing_id', row.id)),
+          q(sb.from('closing_expenses').select('*').eq('closing_id', row.id)),
+          q(sb.from('closing_staff').select('*').eq('closing_id', row.id))
+        ]);
+        CL.id = row.id;
+        CL.bills = b.map(x => ({no: x.bill_no, amt: Number(x.amount)}));
+        CL.exps = e.map(x => ({name: x.title, amt: Number(x.amount)}));
+        CL.staff = s.map(x => ({name: x.staff_name, amt: Number(x.amount)}));
+        CL.opd = row.opd ? String(row.opd) : '';
+        CL.liberty = row.liberty ? String(row.liberty) : '';
+      }
+      CL.monthOthers = await monthOtherExp(date);
+    } catch (e) { toast('Load nahi hua: ' + e.message, 'err'); }
+  }
+  if (!CL.id) {
+    try { Object.assign(CL, JSON.parse(localStorage.getItem(clDraftKey(date)) || 'null') || {}); } catch (e) {}
+  }
+  CL.ready = true;
+}
+
+function clTotals() {
+  const sales = sum(CL.bills, 'amt'), exp = sum(CL.exps, 'amt'), staff = sum(CL.staff, 'amt');
+  const opd = Number(CL.opd) || 0, lib = Number(CL.liberty) || 0;
+  return {sales, count: CL.bills.length, exp, staff, opd, lib, net: sales + opd + lib - exp - staff};
+}
+
+function clBudgetInfo() {
+  const budget = Number(S.shop?.monthly_budget) || 0;
+  const spent = CL.monthOthers + clTotals().exp;
+  return {budget, spent, rem: budget - spent, pct: budget > 0 ? Math.min(100, spent / budget * 100) : 0, red: budget > 0 && spent >= budget * 0.8};
+}
+
+function clBudgetHtml() {
+  const b = clBudgetInfo();
+  if (!b.budget) return `<h3 style="margin-top:0">💰 Mahana budget / Monthly budget</h3>
+    <small>Budget abhi set nahi. Settings mein set karein / Not set</small>`;
+  return `<h3 style="margin-top:0">💰 Mahana budget / Monthly budget</h3>
+    <div class="line"><span>Monthly Budget</span><b>${money(b.budget)}</b></div>
+    <div class="line"><span>Is mahine ke expenses</span><b class="${b.red ? 'neg' : ''}">${money(b.spent)}</b></div>
+    <div class="line big"><span>Remaining / Bacha</span><b class="${b.rem < 0 ? 'neg' : ''}">${money(b.rem)}</b></div>
+    <div style="background:#e6efea;border-radius:10px;height:14px;overflow:hidden;margin-top:10px">
+      <div style="height:100%;width:${b.pct}%;background:${b.red ? '#d93838' : '#22b07d'}"></div></div>
+    ${b.red ? `<small class="neg" style="font-weight:700;margin-top:6px">⚠️ Budget khatam hone wala hai / Budget almost finished</small>` : ''}`;
+}
+
+function clSummaryHtml() {
+  const t = clTotals();
+  const row = (l, v) => `<div class="line" style="color:#fff;border-color:#2a6a55"><span>${l}</span><b style="color:#fff">${v}</b></div>`;
+  return `<h3 style="color:#fff;margin-top:0">📋 Summary / Khulasa</h3>
+    ${row('Today Sales', money(t.sales))}
+    ${row('Total Bills', t.count)}
+    ${row('Expenses', money(t.exp))}
+    ${row('Staff ko diya', money(t.staff))}
+    ${row('OPD se mila', money(t.opd))}
+    ${row('Liberty se mila', money(t.lib))}
+    <div class="line big" style="color:#fff;border-color:#2a6a55"><span>NET BACHA<br><small style="color:#bfe6d6">Sales + OPD + Liberty − Expenses − Staff</small></span><b style="color:#fff">${money(t.net)}</b></div>`;
+}
+
+function clHtml() {
+  const t = clTotals();
+  const names = CL.staffNames || [];
+  return hdr('Daily closing / Roznamcha') + `
+    <div class="seg"><button class="on" data-y="cl-today">📅 Aaj</button><button data-y="cl-hist">📚 History</button><button data-y="cl-month">📆 Month</button></div>
+    <div class="card"><label>Date / Tareekh<input type="date" data-cl="date" value="${CL.date}"></label>
+      <small>${CL.id ? '✅ Ye din pehle save ho chuka hai. Edit karke dobara save karein.' : 'Naya closing / New closing'}</small></div>
+
+    <div class="card"><h3 style="margin-top:0">1. Bills / Bill list</h3>
+      <div class="row"><input id="cl-bno" placeholder="Bill no (101)" style="flex:1"><input id="cl-bamt" type="number" inputmode="decimal" min="0" step="any" placeholder="Amount Rs" style="flex:1"></div>
+      <button class="btn" data-y="cl-bill-add">+ Bill add karein</button>
+      ${CL.bills.length ? CL.bills.map((b, i) => `<div class="item"><div class="grow"><b>Bill ${esc(b.no)}</b></div>
+        <b>${money(b.amt)}</b><button class="ic" data-y="cl-bill-del" data-i="${i}">🗑️</button></div>`).join('') : '<small>Abhi koi bill nahi</small>'}
+      <div class="line big"><span>Total Sales (${t.count} bills)</span><b>${money(t.sales)}</b></div>
+    </div>
+
+    <div class="card"><h3 style="margin-top:0">2. Expenses / Kharche</h3>
+      <div class="row"><input id="cl-en" placeholder="Chai, Bijli…" style="flex:1"><input id="cl-ea" type="number" inputmode="decimal" min="0" step="any" placeholder="Rs" style="flex:1"></div>
+      <button class="btn" data-y="cl-exp-add">+ Expense add karein</button>
+      ${CL.exps.length ? CL.exps.map((x, i) => `<div class="item"><div class="grow"><b>${esc(x.name)}</b></div>
+        <b>${money(x.amt)}</b><button class="ic" data-y="cl-exp-del" data-i="${i}">🗑️</button></div>`).join('') : '<small>Abhi koi kharcha nahi</small>'}
+      <div class="line big"><span>Total Expenses</span><b>${money(t.exp)}</b></div>
+    </div>
+
+    <div class="card"><h3 style="margin-top:0">3. Staff payment / Staff ko diya</h3>
+      <div class="row"><select id="cl-sn" style="flex:1">${names.length ? names.map(n => `<option>${esc(n)}</option>`).join('') : '<option value="">Staff nahi hai (Settings mein add karein)</option>'}</select>
+      <input id="cl-sa" type="number" inputmode="decimal" min="0" step="any" placeholder="Rs" style="flex:1"></div>
+      <button class="btn" data-y="cl-staff-add">+ Staff payment add karein</button>
+      ${CL.staff.length ? CL.staff.map((x, i) => `<div class="item"><div class="grow"><b>${esc(x.name)}</b></div>
+        <b>${money(x.amt)}</b><button class="ic" data-y="cl-staff-del" data-i="${i}">🗑️</button></div>`).join('') : '<small>Abhi kisi staff ko nahi diya</small>'}
+      <div class="line big"><span>Total Staff payment</span><b>${money(t.staff)}</b></div>
+    </div>
+
+    <div class="card"><h3 style="margin-top:0">4. OPD / Liberty</h3>
+      <label>OPD se mila (Rs)<input data-cl="opd" type="number" inputmode="decimal" min="0" step="any" value="${esc(CL.opd)}"></label>
+      <label>Liberty se mila (Rs)<input data-cl="liberty" type="number" inputmode="decimal" min="0" step="any" value="${esc(CL.liberty)}"></label>
+    </div>
+
+    <div class="card" id="cl-budget">${clBudgetHtml()}</div>
+
+    <div class="card" id="cl-sum" style="background:linear-gradient(135deg,#136f4f,#0b3d2e)">${clSummaryHtml()}</div>
+
+    <button class="btn" data-y="cl-save" style="font-size:18px;padding:18px">💾 Save Today Closing</button>`;
+}
+
+function drawCL() { if (S.sub === 'closing' && $('#page')) $('#page').innerHTML = clHtml(); }
+function clChanged() { saveDraft(); drawCL(); }
+function updLive() {
+  const s = $('#cl-sum'); if (s) s.innerHTML = clSummaryHtml();
+  const b = $('#cl-budget'); if (b) b.innerHTML = clBudgetHtml();
+}
+
+function clAddBill() {
+  const no = $('#cl-bno').value.trim(), v = $('#cl-bamt').value, amt = Number(v);
+  if (!no) return toast('Bill number likhein / Enter bill no', 'err');
+  if (v === '' || !isFinite(amt) || amt <= 0) return toast('Bill ki amount 0 se zyada likhein', 'err');
+  if (CL.bills.some(b => b.no === no)) return toast(`Bill ${no} pehle se add hai / Duplicate`, 'err');
+  CL.bills.push({no, amt});
+  clChanged();
+  toast(`Bill ${no} add ✔`);
+}
+
+function clAddExp() {
+  const name = $('#cl-en').value.trim(), v = $('#cl-ea').value, amt = Number(v);
+  if (!name) return toast('Kharcha ka naam likhein / Enter name', 'err');
+  if (v === '' || !isFinite(amt) || amt <= 0) return toast('Amount 0 se zyada likhein', 'err');
+  CL.exps.push({name, amt});
+  clChanged();
+  toast(`${name} add ✔`);
+}
+
+function clAddStaff() {
+  const name = $('#cl-sn').value, v = $('#cl-sa').value, amt = Number(v);
+  if (!name) return toast('Staff select karein. Staff nahi hai to Settings mein add karein', 'err');
+  if (v === '' || !isFinite(amt) || amt <= 0) return toast('Amount 0 se zyada likhein', 'err');
+  CL.staff.push({name, amt});
+  clChanged();
+  toast(`${name} ko payment add ✔`);
+}
+
+async function clSave() {
+  if (!(S.isOwner || can('perm_reports'))) return toast('Permission nahi / No permission', 'err');
+  if (!navigator.onLine) return toast('Closing save karne ke liye internet chahiye. Draft phone mein safe hai / Needs internet', 'err');
+  const t = clTotals();
+  await run(async () => {
+    const shop = S.user.id;
+    const ex = await q(sb.from('daily_closings').select('id').eq('close_date', CL.date).maybeSingle());
+    const row = {shop_id: shop, close_date: CL.date, sales: t.sales, bills_count: t.count, expenses_total: t.exp,
+      staff_total: t.staff, opd: t.opd, liberty: t.lib, net: t.net, updated_at: new Date().toISOString()};
+    let id = ex?.id || CL.id;
+    if (id) await q(sb.from('daily_closings').update(row).eq('id', id));
+    else { const r = await q(sb.from('daily_closings').insert(row).select().single()); id = r.id; }
+    for (const tb of ['closing_bills', 'closing_expenses', 'closing_staff']) await q(sb.from(tb).delete().eq('closing_id', id));
+    if (CL.bills.length) await q(sb.from('closing_bills').insert(CL.bills.map(b => ({id: uid(), shop_id: shop, closing_id: id, bill_no: b.no, amount: b.amt}))));
+    if (CL.exps.length) await q(sb.from('closing_expenses').insert(CL.exps.map(x => ({id: uid(), shop_id: shop, closing_id: id, title: x.name, amount: x.amt}))));
+    if (CL.staff.length) await q(sb.from('closing_staff').insert(CL.staff.map(x => ({id: uid(), shop_id: shop, closing_id: id, staff_name: x.name, amount: x.amt}))));
+    CL.id = id;
+    CL.monthOthers = await monthOtherExp(CL.date);
+    localStorage.removeItem(clDraftKey(CL.date));
+    toast('Today closing save ho gaya ✔');
+    drawCL();
+  });
+}
+
+async function openClosingDetail(id) {
+  const parts = await run(async () => {
+    const r = await q(sb.from('daily_closings').select('*').eq('id', id).single());
+    const [b, e, s] = await Promise.all([
+      q(sb.from('closing_bills').select('*').eq('closing_id', id)),
+      q(sb.from('closing_expenses').select('*').eq('closing_id', id)),
+      q(sb.from('closing_staff').select('*').eq('closing_id', id))
+    ]);
+    return {r, b, e, s};
+  });
+  if (!parts) return;
+  const {r, b, e, s} = parts;
+  const bills = [...b].sort((x, y) => String(x.bill_no).localeCompare(String(y.bill_no), undefined, {numeric: true}));
+  const m = modal(`<div class="sheet"><h3>📅 ${fmtDate(r.close_date)} — Closing</h3>
+    <h3>Bills (${bills.length}) • ${money(r.sales)}</h3>
+    ${bills.map(x => `<div class="line"><span>Bill ${esc(x.bill_no)}</span><b>${money(x.amount)}</b></div>`).join('') || '<small>Koi bill nahi</small>'}
+    <h3>Expenses • ${money(r.expenses_total)}</h3>
+    ${e.map(x => `<div class="line"><span>${esc(x.title)}</span><b>${money(x.amount)}</b></div>`).join('') || '<small>—</small>'}
+    <h3>Staff ko diya • ${money(r.staff_total)}</h3>
+    ${s.map(x => `<div class="line"><span>${esc(x.staff_name)}</span><b>${money(x.amount)}</b></div>`).join('') || '<small>—</small>'}
+    <h3>Income</h3>
+    <div class="line"><span>OPD se mila</span><b>${money(r.opd)}</b></div>
+    <div class="line"><span>Liberty se mila</span><b>${money(r.liberty)}</b></div>
+    <div class="line big"><span>NET BACHA</span><b>${money(r.net)}</b></div>
+    <div class="row"><button class="btn" data-edit>✏️ Edit this day</button><button class="btn ghost" data-close>Close</button></div></div>`);
+  m.querySelector('[data-edit]').addEventListener('click', async () => {
+    m.remove();
+    await run(() => loadClosing(r.close_date));
+    await go('more', 'closing');
+  });
+}
+
+async function clBudgetSet() {
+  openForm('Monthly budget (Rs)', [{name: 'b', label: 'Mahana budget (Rs) *', type: 'number', inputmode: 'decimal', step: 'any', value: S.shop.monthly_budget || '', required: true, min: 0}],
+    async v => {
+      if (!navigator.onLine) throw new Error('Budget save karne ke liye internet chahiye');
+      await q(sb.from('shops').update({monthly_budget: v.b}).eq('id', S.user.id));
+      S.shop.monthly_budget = v.b;
+      localStorage.setItem('shopCache', JSON.stringify(S.shop));
+      toast('Budget save ✔');
+      await go('more', 'settings');
+    });
+}
+
+/* Views */
+views.closing = async () => {
+  if (!(S.isOwner || can('perm_reports'))) return noPerm();
+  if (!CL.ready) await loadClosing(CL.date);
+  return clHtml();
+};
+
+views.clhist = async () => {
+  if (!(S.isOwner || can('perm_reports'))) return noPerm();
+  const rows = await q(sb.from('daily_closings').select('*').order('close_date', {ascending: false}).limit(120));
+  return hdr('Closing history') + `<div class="seg"><button data-y="cl-today">📅 Aaj</button><button class="on" data-y="cl-hist">📚 History</button><button data-y="cl-month">📆 Month</button></div>` +
+    (rows.length ? rows.map(r => `<div class="item pick" data-y="cl-open" data-id="${r.id}">
+      <div class="grow"><b>${fmtDate(r.close_date)}</b><small>Sales ${money(r.sales)} • ${r.bills_count} bills • Net ${money(r.net)}</small></div><span>›</span></div>`).join('')
+      : empty('Abhi koi closing save nahi / No closings yet'));
+};
+
+views.clmonth = async () => {
+  if (!(S.isOwner || can('perm_reports'))) return noPerm();
+  const ym = MONTH_SEL || localDate().slice(0, 7);
+  const rows = await q(sb.from('daily_closings').select('*').gte('close_date', ym + '-01').lt('close_date', nextMonth(ym)));
+  const exp = sum(rows, 'expenses_total');
+  const budget = Number(S.shop?.monthly_budget) || 0;
+  const pct = budget > 0 ? Math.min(100, exp / budget * 100) : 0;
+  const red = budget > 0 && exp >= budget * 0.8;
+  return hdr('Month view / Mahana') + `
+    <div class="seg"><button data-y="cl-today">📅 Aaj</button><button data-y="cl-hist">📚 History</button><button class="on" data-y="cl-month">📆 Month</button></div>
+    <div class="card"><label>Mahina / Month<input type="month" data-cl="month" value="${ym}"></label>
+      <small>${rows.length} din ka closing save hai</small></div>
+    <div class="stats">
+      ${statCard('Total sales', money(sum(rows, 'sales')), '💰')}
+      ${statCard('Total expenses', money(exp), '🧾', 'yel')}
+      ${statCard('Total staff payment', money(sum(rows, 'staff_total')), '👥', 'yel')}
+      ${statCard('Total OPD', money(sum(rows, 'opd')), '🏥')}
+      ${statCard('Total Liberty', money(sum(rows, 'liberty')), '🏦')}
+      ${statCard('Net bacha', money(sum(rows, 'net')), '✅')}
+    </div>
+    <div class="card"><h3 style="margin-top:0">💰 Mahana budget</h3>
+      ${budget ? `<div class="line"><span>Budget</span><b>${money(budget)}</b></div>
+        <div class="line big"><span>Remaining</span><b class="${budget - exp < 0 ? 'neg' : ''}">${money(budget - exp)}</b></div>
+        <div style="background:#e6efea;border-radius:10px;height:14px;overflow:hidden;margin-top:10px">
+        <div style="height:100%;width:${pct}%;background:${red ? '#d93838' : '#22b07d'}"></div></div>`
+        : '<small>Budget abhi set nahi. Settings mein set karein</small>'}
+    </div>`;
+};
+
+const _settingsOld = pageSettings;
+views.settings = async () => {
+  const html = await _settingsOld();
+  if (!S.isOwner) return html;
+  return html + `<div class="card"><h3 style="margin-top:0">💰 Mahana budget / Monthly budget</h3>
+    <small>Abhi: ${money(S.shop?.monthly_budget || 0)}</small>
+    <button class="btn" data-y="budget-set">✏️ Budget set karein</button></div>`;
+};
+
+/* More menu: Daily closing added at the top */
+function pageMore() {
+  const items = [
+    ['closing', '📅', 'Daily closing / Roznamcha', can('perm_reports')],
+    ['alerts', '🚨', 'Stock alerts', true],
+    ['wapending', '📲', `Pending WhatsApp (${waList().length})`, true],
+    ['buy', '📥', 'Purchase / Stock in', can('perm_edit')],
+    ['history', '🧾', 'Sales history', true],
+    ['expenses', '💸', 'Expenses', can('perm_reports')],
+    ['customers', '👥', 'Customers / Udhaar', can('perm_sell')],
+    ['suppliers', '🚚', 'Suppliers', can('perm_edit')],
+    ['settings', '⚙️', 'Settings & Staff', S.isOwner],
+    ['activity', '📜', 'Activity log', S.isOwner]
+  ];
+  return `<div class="hdr2"><h2>More</h2></div>
+    <div class="menu">${items.filter(i => i[3]).map(([s, i, l]) =>
+      `<button class="mi" data-act="sub" data-s="${s}"><span>${i}</span>${l}<em>›</em></button>`).join('')}</div>
+    <div style="padding:0 14px"><button class="btn danger" data-act="logout">Logout</button></div>`;
+}
+
+/* Closing screen clicks */
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-y]');
+  if (!b) return;
+  const y = b.dataset.y;
+  if (y === 'cl-today') return go('more', 'closing');
+  if (y === 'cl-hist') return go('more', 'clhist');
+  if (y === 'cl-month') return go('more', 'clmonth');
+  if (y === 'cl-bill-add') return clAddBill();
+  if (y === 'cl-bill-del') { CL.bills.splice(+b.dataset.i, 1); return clChanged(); }
+  if (y === 'cl-exp-add') return clAddExp();
+  if (y === 'cl-exp-del') { CL.exps.splice(+b.dataset.i, 1); return clChanged(); }
+  if (y === 'cl-staff-add') return clAddStaff();
+  if (y === 'cl-staff-del') { CL.staff.splice(+b.dataset.i, 1); return clChanged(); }
+  if (y === 'cl-save') return clSave();
+  if (y === 'cl-open') return openClosingDetail(b.dataset.id);
+  if (y === 'budget-set') return clBudgetSet();
+});
+
+/* live typing: OPD and Liberty update summary instantly, no negatives */
+app.addEventListener('input', e => {
+  const k = e.target.dataset.cl;
+  if (k !== 'opd' && k !== 'liberty') return;
+  const v = e.target.value, n = Number(v);
+  if (v !== '' && (!isFinite(n) || n < 0)) { e.target.value = ''; toast('Number likhein, negative nahi / No negative', 'err'); }
+  CL[k] = e.target.value;
+  saveDraft();
+  updLive();
+});
+
+/* date picker and month picker */
+app.addEventListener('change', async e => {
+  const k = e.target.dataset.cl;
+  if (k === 'date' && e.target.value) {
+    await run(() => loadClosing(e.target.value));
+    drawCL();
+  }
+  if (k === 'month' && e.target.value) {
+    MONTH_SEL = e.target.value;
+    go('more', 'clmonth');
+  }
+});
+
+/* ---------- start ---------- */
 /* ---------- start ---------- */
 /* ---------- start ---------- */
 /* ---------- start ---------- */
