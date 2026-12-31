@@ -1270,7 +1270,327 @@ async function balEntry(t, f, id, mode) {
       await go(S.tab, S.sub);
     });
 }
+/* ===== ADD-ON: WhatsApp bill + barcode scan (paste once) ===== */
+const waStore = () => 'mh_wa_' + (S.user?.id || 'x');
+const waList = () => { try { return JSON.parse(localStorage.getItem(waStore()) || '[]'); } catch (e) { return []; } };
+const saveWa = l => localStorage.setItem(waStore(), JSON.stringify(l));
+const billNoKey = () => 'mh_billno_' + (S.user?.id || 'x');
 
+function nextBillNo() {
+  const n = (parseInt(localStorage.getItem(billNoKey()) || '0', 10) || 0) + 1;
+  localStorage.setItem(billNoKey(), String(n));
+  return n;
+}
+
+function normPhoneWa(p) {
+  let d = String(p || '').replace(/\D/g, '');
+  if (!d) return '';
+  if (d.startsWith('00')) d = d.slice(2);
+  else if (d.startsWith('0')) d = '92' + d.slice(1);
+  else if (d.length === 10) d = '92' + d;
+  return d;
+}
+
+function billTextWa(b) {
+  const lines = b.items.map(i => `• ${i.name} x${i.qty} = ${money(i.amt)}`).join('\n');
+  return [
+    `*${S.shop.name}*`,
+    `Date/Time: ${dt(b.when)}`,
+    `Bill No: ${b.no}`,
+    '--------------------',
+    lines,
+    '--------------------',
+    `Discount: ${money(b.disc)}`,
+    `*Total: ${money(b.total)}*`,
+    `Cash: ${money(b.cash)}`,
+    `Wapsi / Change: ${money(b.change)}`,
+    b.remaining > 0 ? `Udhaar (baqi): ${money(b.remaining)}` : '',
+    'Shukriya! / Thank you 🙏'
+  ].filter(Boolean).join('\n');
+}
+
+function billFromSale(s, items) {
+  const total = Number(s.total) || 0, cash = Number(s.cash_received) || 0;
+  return {
+    no: s.bill_no || String(s.id).slice(-6),
+    when: s.created_at,
+    items: items.map(i => ({name: i.medicine_name, qty: i.qty, amt: Number(i.line_total) || 0})),
+    disc: Number(s.discount) || 0, total, cash,
+    change: Math.max(0, cash - total), remaining: Math.max(0, total - cash)
+  };
+}
+
+function openWa(phone, text) {
+  window.open('https://wa.me/' + normPhoneWa(phone) + '?text=' + encodeURIComponent(text), '_blank');
+}
+
+function rememberPhone(p) {
+  if (!p) return;
+  const k = 'mh_phone_' + (S.user?.id || 'x') + '_' + p;
+  if (localStorage.getItem(k)) return;
+  localStorage.setItem(k, '1');
+  const row = {shop_id: S.user.id, name: 'WA ' + p, phone: p, udhaar: 0};
+  if (navigator.onLine) sb.from('customers').insert(row).then(() => {}, () => {});
+  else localAdd('customers', row);
+}
+
+function sendBillWa(bill, phone) {
+  const p = normPhoneWa(phone);
+  const text = billTextWa(bill);
+  if (!navigator.onLine) {
+    const l = waList();
+    l.unshift({id: 'wa-' + Date.now(), phone: p, text, label: `Bill #${bill.no} • ${money(bill.total)}`, created: new Date().toISOString()});
+    saveWa(l);
+    rememberPhone(p);
+    toast('Net nahi hai. Bill "Pending WhatsApp" mein save ho gaya ✔');
+    return;
+  }
+  openWa(p, text);
+  rememberPhone(p);
+}
+
+function showPostSale(items, t) {
+  const bill = {
+    no: nextBillNo(), when: new Date().toISOString(),
+    items: items.map(c => ({name: c.name, qty: c.qty, amt: c.price * c.qty})),
+    disc: t.disc, total: t.total, cash: t.cash,
+    change: Math.max(0, t.cash - t.total), remaining: Math.max(0, t.total - t.cash)
+  };
+  const m = modal(`<div class="sheet"><h3>Bill #${bill.no} saved ✔</h3>
+    <small>Total ${money(bill.total)}${bill.remaining > 0 ? ' • Udhaar ' + money(bill.remaining) : ''}</small>
+    <label>Customer WhatsApp number (optional)<input id="wan" type="tel" inputmode="tel" placeholder="03xxxxxxxxx"></label>
+    <div class="row"><button class="btn wa" data-wa>📲 WhatsApp Bill</button><button class="btn" data-close>🧾 New Sale</button></div>
+  </div>`);
+  m.querySelector('[data-wa]').addEventListener('click', () => {
+    const ph = m.querySelector('#wan').value;
+    m.remove();
+    sendBillWa(bill, ph);
+  });
+}
+
+/* wrap the existing saveSale: after a successful save, cart is empty, so show the bill popup */
+const _saveSaleOld = saveSale;
+saveSale = async function () {
+  const snap = JSON.parse(JSON.stringify(S.cart));
+  const t = totals();
+  await _saveSaleOld();
+  if (snap.length && S.cart.length === 0) showPostSale(snap, t);
+};
+
+function waAsk(bill) {
+  const m = modal(`<div class="sheet"><h3>WhatsApp Bill</h3>
+    <label>Customer WhatsApp number (optional)<input id="wan" type="tel" inputmode="tel"></label>
+    <div class="row"><button class="btn ghost" data-close>Cancel</button><button class="btn wa" data-go>📲 Send</button></div></div>`);
+  m.querySelector('[data-go]').addEventListener('click', () => {
+    const ph = m.querySelector('#wan').value;
+    m.remove();
+    sendBillWa(bill, ph);
+  });
+}
+
+/* sales history: bill detail now has a WhatsApp button (works for offline bills too) */
+async function saleDetail(id) {
+  let s, items;
+  if (String(id).startsWith('local-')) {
+    s = JSON.parse(localStorage.getItem('mh_bills_' + S.user.id) || '[]').find(x => x.id === id);
+    if (!s) return toast('Bill nahi mila / Not found', 'err');
+    items = s.sale_items || [];
+  } else {
+    s = await run(() => q(sb.from('sales').select('*, sale_items(*)').eq('id', id).single()));
+    if (!s) return;
+    items = s.sale_items || [];
+  }
+  const bill = billFromSale(s, items);
+  const m = modal(`<div class="sheet"><h3>Bill • ${dt(s.created_at)}</h3><small>By ${esc(s.staff_name || '-')}</small>
+    <div style="margin-top:10px">
+      ${items.map(i => `<div class="line"><span>${esc(i.medicine_name)} × ${i.qty}</span><b>${money(i.line_total)}</b></div>`).join('')}
+      <div class="line"><span>Discount</span><b>${money(s.discount)}</b></div>
+      <div class="line big"><span>Total</span><b>${money(s.total)}</b></div>
+      <div class="line"><span>Cash / Wapsi</span><b>${money(s.cash_received)} / ${money(s.change_return)}</b></div>
+    </div>
+    <div class="row">
+      <button class="btn wa" data-wa>📲 WhatsApp</button>
+      ${can('perm_delete') && !String(id).startsWith('local-') ? '<button class="btn danger" data-del>Delete bill</button>' : ''}
+      <button class="btn ghost" data-close>Close</button>
+    </div></div>`);
+  m.querySelector('[data-wa]').addEventListener('click', () => { m.remove(); waAsk(bill); });
+  m.querySelector('[data-del]')?.addEventListener('click', () => saleDelete(id, m));
+}
+
+/* ---------- barcode scan (BarcodeDetector, works offline) ---------- */
+function scanCode(onCode) {
+  const ov = document.createElement('div');
+  ov.className = 'modal';
+  ov.innerHTML = `<div class="sheet"><h3>📷 Barcode scan</h3>
+    <p id="scmsg" class="mut">Barcode camera ke saamne rakhein</p>
+    <video id="scvid" playsinline muted style="width:100%;border-radius:14px;background:#111;display:none"></video>
+    <label>Ya barcode type karein<input id="scin" inputmode="numeric"></label>
+    <div class="row"><button class="btn ghost" data-close>Band karein</button><button class="btn" id="scok">OK</button></div></div>`;
+  document.body.appendChild(ov);
+  let stream = null, timer = null, done = false;
+  const stop = () => { clearInterval(timer); if (stream) stream.getTracks().forEach(t => t.stop()); };
+  const close = () => { done = true; stop(); ov.remove(); };
+  const finish = code => { if (done) return; close(); if (code) onCode(String(code).trim()); };
+  const msg = t => { const p = ov.querySelector('#scmsg'); if (p) p.textContent = t; };
+  ov.addEventListener('click', e => { if (e.target === ov || e.target.closest('[data-close]')) close(); });
+  ov.querySelector('#scok').addEventListener('click', () => {
+    const v = ov.querySelector('#scin').value.trim();
+    if (!v) return toast('Barcode likhein / Type barcode', 'err');
+    finish(v);
+  });
+  if (!('BarcodeDetector' in window) || !navigator.mediaDevices?.getUserMedia) {
+    msg('Is phone/browser mein camera scan support nahi. Barcode neeche type karein.');
+    return;
+  }
+  (async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}});
+      if (done) { stop(); return; }
+      const v = ov.querySelector('#scvid');
+      v.style.display = 'block';
+      v.srcObject = stream;
+      await v.play();
+      const det = new BarcodeDetector({formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code']});
+      timer = setInterval(async () => {
+        if (done || v.readyState < 2) return;
+        try { const r = await det.detect(v); if (r.length) finish(r[0].rawValue); } catch (e) {}
+      }, 400);
+    } catch (e) {
+      const n = e?.name;
+      msg(n === 'NotAllowedError' ? 'Camera permission nahi mili. Browser settings mein camera allow karein, ya barcode type karein.'
+        : n === 'NotFoundError' ? 'Camera nahi mila. Barcode type karein.'
+        : 'Camera nahi chal saka. Barcode type karein.');
+      toast('Camera error: ' + (n || 'unknown'), 'err');
+      stop();
+    }
+  })();
+}
+
+function addByCode(code) {
+  const m = S.meds.find(x => x.barcode === code);
+  if (m) { addToCart(m.id); toast(`${m.name} bill mein add ✔`); return; }
+  if (confirm(`Medicine not found, add it?\nBarcode: ${code}`)) medForm(null, code);
+}
+
+/* Sale screen: adds Scan button, and search also matches barcode */
+function pageSale() {
+  if (!can('perm_sell')) return noPerm();
+  return hdr('New bill / Sale') + `
+    <div class="card">
+      <input class="search" style="margin:0;width:100%" placeholder="🔍 Medicine / barcode search…" data-in="sq" value="${esc(S.sq)}">
+      <button class="btn ghost" data-x="scan-sale">📷 Scan barcode</button>
+      <div id="sres">${saleResults()}</div>
+    </div>
+    <div class="card"><h3>Bill</h3>
+      <div id="cart">${cartHtml()}</div>
+      <label>Discount (Rs)<input type="number" inputmode="decimal" min="0" data-in="disc" value="${esc(S.disc)}"></label>
+      <label>Cash received (Rs)<input type="number" inputmode="decimal" min="0" data-in="cash" value="${esc(S.cash)}"></label>
+      <button class="btn" data-act="sale-save">💾 Save bill</button>
+      <button class="link" data-act="sale-clear">Clear bill</button>
+    </div>`;
+}
+
+function saleResults() {
+  const qs = (S.sq || '').toLowerCase().trim();
+  if (!qs) return '';
+  const r = S.meds.filter(m => m.name.toLowerCase().includes(qs) || (m.company || '').toLowerCase().includes(qs) || (m.barcode || '').toLowerCase().includes(qs)).slice(0, 8);
+  if (!r.length) return `<small style="padding:10px">Nahi mili / Not found</small>`;
+  return r.map(m => `<div class="item pick" data-act="add-to-cart" data-id="${m.id}">
+    <div class="grow"><b>${esc(m.name)}</b><small>Stock ${m.qty} • ${money(m.sell_price)}</small></div><span class="plus">＋</span></div>`).join('');
+}
+
+/* Add/Edit medicine: barcode field + Scan button; same save logic as before */
+function medForm(id, bc = '') {
+  const m0 = id ? S.meds.find(x => x.id === id) || {} : {};
+  openForm(id ? 'Edit medicine' : 'Add medicine', [
+    {name: 'name', label: 'Name *', value: m0.name, required: true},
+    {name: 'company', label: 'Generic / Company', value: m0.company},
+    {name: 'batch', label: 'Batch', value: m0.batch},
+    {name: 'barcode', label: 'Barcode', value: m0.barcode ?? bc, placeholder: 'Scan ya type karein'},
+    {name: 'expiry', label: 'Expiry date', type: 'date', value: m0.expiry},
+    {name: 'qty', label: 'Quantity *', type: 'number', inputmode: 'numeric', value: m0.qty ?? 0, required: true, min: 0},
+    {name: 'purchase_price', label: 'Purchase price (Rs)', type: 'number', inputmode: 'decimal', step: 'any', value: m0.purchase_price ?? 0, min: 0},
+    {name: 'sell_price', label: 'Sell price (Rs) *', type: 'number', inputmode: 'decimal', step: 'any', value: m0.sell_price ?? '', required: true, min: 0},
+    {name: 'low_alert', label: 'Low-stock alert level', type: 'number', inputmode: 'numeric', value: m0.low_alert ?? 10, min: 0}
+  ], async v => {
+    const code = (v.barcode || '').trim();
+    if (code && S.meds.some(x => x.barcode === code && x.id !== id)) throw new Error('Ye barcode pehle se kisi dawai par hai / Barcode already used');
+    const row = {shop_id: S.user.id, name: v.name, company: v.company, batch: v.batch, expiry: v.expiry || null,
+      qty: Math.floor(v.qty), purchase_price: v.purchase_price, sell_price: v.sell_price,
+      low_alert: Math.floor(v.low_alert), barcode: code || null};
+    if (id) {
+      await q(sb.from('medicines').update(row).eq('id', id));
+      await log('edited medicine', v.name);
+    } else {
+      await q(sb.from('medicines').insert(row));
+      if (!navigator.onLine) localAdd('medicines', row);
+      await log('added medicine', `${v.name} (qty ${row.qty})`);
+    }
+    toast('Saved ✔');
+    await go(S.tab, S.sub);
+  });
+  const ms = document.querySelectorAll('.modal');
+  const sheet = ms[ms.length - 1];
+  sheet.querySelector('.row').insertAdjacentHTML('beforebegin', '<button class="btn ghost" data-scan>📷 Scan barcode</button>');
+  sheet.querySelector('[data-scan]').addEventListener('click', () =>
+    scanCode(code => { sheet.querySelector('[data-f="barcode"]').value = code; }));
+}
+
+/* ---------- pending WhatsApp list ---------- */
+function waSendPending(id) {
+  const w = waList().find(x => x.id === id);
+  if (!w) return;
+  if (!navigator.onLine) return toast('Net aane par bhejein / Send when online', 'err');
+  openWa(w.phone, w.text);
+}
+
+function pageWaPending() {
+  const list = waList();
+  return hdr('Pending WhatsApp') +
+    (navigator.onLine ? '' : `<div class="card"><small>📴 Net nahi hai. Net aane par Send dabayein.</small></div>`) +
+    (list.length ? list.map(w => `<div class="item"><div class="grow"><b>${esc(w.label)}</b>
+      <small>${esc(w.phone || 'No number')} • ${dt(w.created)}</small></div>
+      <button class="pill" data-x="wa-send" data-id="${w.id}">📲 Send</button>
+      <button class="pill" data-x="wa-del" data-id="${w.id}">✔ Sent</button></div>`).join('')
+      : empty('Koi pending WhatsApp nahi / None pending'));
+}
+views.wapending = pageWaPending;
+
+/* More menu: adds "Pending WhatsApp" with count */
+function pageMore() {
+  const items = [
+    ['alerts', '🚨', 'Stock alerts', true],
+    ['wapending', '📲', `Pending WhatsApp (${waList().length})`, true],
+    ['buy', '📥', 'Purchase / Stock in', can('perm_edit')],
+    ['history', '🧾', 'Sales history', true],
+    ['expenses', '💸', 'Expenses', can('perm_reports')],
+    ['customers', '👥', 'Customers / Udhaar', can('perm_sell')],
+    ['suppliers', '🚚', 'Suppliers', can('perm_edit')],
+    ['settings', '⚙️', 'Settings & Staff', S.isOwner],
+    ['activity', '📜', 'Activity log', S.isOwner]
+  ];
+  return `<div class="hdr2"><h2>More</h2></div>
+    <div class="menu">${items.filter(i => i[3]).map(([s, i, l]) =>
+      `<button class="mi" data-act="sub" data-s="${s}"><span>${i}</span>${l}<em>›</em></button>`).join('')}</div>
+    <div style="padding:0 14px"><button class="btn danger" data-act="logout">Logout</button></div>`;
+}
+
+/* button clicks for the new buttons */
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-x]');
+  if (!b) return;
+  const id = b.dataset.id;
+  if (b.dataset.x === 'scan-sale') scanCode(addByCode);
+  if (b.dataset.x === 'wa-send') waSendPending(id);
+  if (b.dataset.x === 'wa-del') { saveWa(waList().filter(w => w.id !== id)); go('more', 'wapending'); }
+});
+
+window.addEventListener('online', () => {
+  const n = waList().length;
+  if (n) toast(`${n} WhatsApp bill bhejne baki hain. More > Pending WhatsApp`);
+});
+
+/* ---------- start ---------- */
 /* ---------- start ---------- */
 /* ---------- start ---------- */
 /* ---------- start ---------- */
