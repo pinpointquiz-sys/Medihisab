@@ -2337,7 +2337,264 @@ app.addEventListener('click', e => {
   if (b.dataset.xl === 'dl') xDownloadAll();
   if (b.dataset.xl === 'restore') xRestoreUI();
 });
+/* ===== ADD-ON: Offline Daily Closing (fixed: conflict only when server changed) ===== */
+const plId = () => (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+const plKey = () => 'mh_cl_pending_' + (S.user?.id || 'x');
+const stKey = () => 'mh_staff_names_' + (S.user?.id || 'x');
+const mxKey = ym => 'mh_mexp_' + (S.user?.id || 'x') + '_' + ym;
+const _readJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || JSON.stringify(d)); } catch (e) { return d; } };
 
+/* ---------- login stays offline ---------- */
+const _getSessionOld = sb.auth.getSession.bind(sb.auth);
+sb.auth.getSession = async function () {
+  try {
+    const r = await _getSessionOld();
+    if (r?.data?.session?.user) {
+      localStorage.setItem('mh_full_session', JSON.stringify({user: r.data.session.user}));
+      return r;
+    }
+  } catch (e) {}
+  if (!navigator.onLine) {
+    try {
+      const s = JSON.parse(localStorage.getItem('mh_full_session') || 'null');
+      if (s?.user) return {data: {session: {user: s.user}}, error: null};
+    } catch (e) {}
+  }
+  return {data: {session: null}, error: null};
+};
+
+doLogout = async function () {
+  localStorage.removeItem('mh_full_session');
+  try { await sb.auth.signOut(); } catch (e) {}
+  S = blank();
+  authView('login');
+};
+
+/* ---------- monthly expenses cache (used offline) ---------- */
+async function monthOtherExp(date) {
+  const ym = date.slice(0, 7);
+  if (navigator.onLine) {
+    try {
+      const rows = await q(sb.from('daily_closings').select('close_date,expenses_total')
+        .gte('close_date', ym + '-01').lt('close_date', nextMonth(ym)));
+      const map = {};
+      rows.forEach(r => { map[r.close_date] = Number(r.expenses_total) || 0; });
+      localStorage.setItem(mxKey(ym), JSON.stringify(map));
+    } catch (e) {}
+  }
+  const map = _readJ(mxKey(ym), {});
+  return Object.keys(map).filter(d => d !== date).reduce((t, d) => t + map[d], 0);
+}
+
+function staffNamesCache() {
+  const a = _readJ(stKey(), null);
+  if (a) return a;
+  try { return JSON.parse(localStorage.getItem('staffCache') || '[]').map(s => s.name); } catch (e) { return []; }
+}
+
+/* ---------- load closing (online or from cache) ----------
+   CL.base = what the server looked like when this closing was loaded:
+     {id, updated_at}  = an existing server row
+     {id: null}        = loaded, and no server row existed yet
+     undefined         = never loaded from server (made offline) */
+async function loadClosing(date) {
+  CL = blankCL(date);
+  CL.staffNames = staffNamesCache();
+  if (navigator.onLine) {
+    try {
+      const nm = await q(sb.from('staff').select('name').eq('shop_id', S.user.id).order('name'));
+      CL.staffNames = nm.map(s => s.name);
+      localStorage.setItem(stKey(), JSON.stringify(CL.staffNames));
+      const row = await q(sb.from('daily_closings').select('*').eq('close_date', date).maybeSingle());
+      if (row) {
+        const [b, e, s] = await Promise.all([
+          q(sb.from('closing_bills').select('*').eq('closing_id', row.id)),
+          q(sb.from('closing_expenses').select('*').eq('closing_id', row.id)),
+          q(sb.from('closing_staff').select('*').eq('closing_id', row.id))
+        ]);
+        CL.id = row.id;
+        CL.bills = b.map(x => ({no: x.bill_no, amt: Number(x.amount)}));
+        CL.exps = e.map(x => ({name: x.title, amt: Number(x.amount)}));
+        CL.staff = s.map(x => ({name: x.staff_name, amt: Number(x.amount)}));
+        CL.opd = row.opd ? String(row.opd) : '';
+        CL.liberty = row.liberty ? String(row.liberty) : '';
+        CL.base = {id: row.id, updated_at: row.updated_at};
+      } else {
+        CL.base = {id: null};
+      }
+    } catch (e) {
+      toast('Online data nahi aaya. Phone ka saved data dikh raha hai', 'err');
+    }
+  }
+  CL.monthOthers = await monthOtherExp(date);
+  if (!CL.id) {
+    try { Object.assign(CL, JSON.parse(localStorage.getItem(clDraftKey(date)) || 'null') || {}); } catch (e) {}
+  }
+  const pend = plAll()[date];
+  if (pend) {
+    const p = pend.p;
+    CL.bills = p.bills; CL.exps = p.exps; CL.staff = p.staff; CL.opd = p.opd; CL.liberty = p.liberty;
+    CL.base = p.base; // undefined if the closing was made offline and never loaded
+  }
+  CL.ready = true;
+}
+
+/* ---------- pending closings on this device ---------- */
+function plAll() { return _readJ(plKey(), {}); }
+function plSaveAll(o) { localStorage.setItem(plKey(), JSON.stringify(o)); }
+function plPut(date, p) { const a = plAll(); a[date] = {p, at: new Date().toISOString()}; plSaveAll(a); }
+function plDrop(date) { const a = plAll(); delete a[date]; plSaveAll(a); }
+function plDone(date) { plDrop(date); localStorage.removeItem(clDraftKey(date)); }
+const plPayload = () => ({bills: CL.bills.map(b => ({...b})), exps: CL.exps.map(x => ({...x})),
+  staff: CL.staff.map(x => ({...x})), opd: CL.opd, liberty: CL.liberty, base: CL.base});
+
+function plTotals(p) {
+  const sales = sum(p.bills, 'amt'), exp = sum(p.exps, 'amt'), staff = sum(p.staff, 'amt');
+  const opd = Number(p.opd) || 0, lib = Number(p.liberty) || 0;
+  return {sales, count: p.bills.length, exp, staff, opd, lib, net: sales + opd + lib - exp - staff};
+}
+
+const plServerRow = date => q(sb.from('daily_closings').select('*').eq('close_date', date).maybeSingle());
+
+/* compares totals, used only for closings that were never loaded from server */
+function plDiffers(t, row) {
+  const pairs = [[t.sales, row.sales], [t.count, row.bills_count], [t.exp, row.expenses_total],
+    [t.staff, row.staff_total], [t.opd, row.opd], [t.lib, row.liberty]];
+  return pairs.some(([a, b]) => Math.abs(Number(a) - Number(b)) >= 0.01);
+}
+
+/* conflict = server changed after we loaded it, or an offline closing meets an existing server row */
+function plIsConflict(base, server, t) {
+  if (!server) return false;
+  if (base === undefined) return plDiffers(t, server);  // made offline, never loaded
+  if (!base || !base.id) return true;                   // loaded as new, but server now has a row
+  return server.id !== base.id || server.updated_at !== base.updated_at;
+}
+
+/* writes closing + items, returns the saved row's {id, updated_at} */
+async function plWrite(date, p) {
+  const t = plTotals(p), shop = S.user.id, ex = await plServerRow(date);
+  const id = ex?.id || plId();
+  const row = {shop_id: shop, close_date: date, sales: t.sales, bills_count: t.count, expenses_total: t.exp,
+    staff_total: t.staff, opd: t.opd, liberty: t.lib, net: t.net, updated_at: new Date().toISOString()};
+  if (ex) await q(sb.from('daily_closings').update(row).eq('id', id));
+  else await q(sb.from('daily_closings').insert({...row, id}));
+  for (const tb of ['closing_bills', 'closing_expenses', 'closing_staff']) {
+    await q(sb.from(tb).delete().eq('closing_id', id));
+  }
+  if (p.bills.length) await q(sb.from('closing_bills').insert(p.bills.map(b =>
+    ({id: plId(), shop_id: shop, closing_id: id, bill_no: b.no, amount: b.amt}))));
+  if (p.exps.length) await q(sb.from('closing_expenses').insert(p.exps.map(x =>
+    ({id: plId(), shop_id: shop, closing_id: id, title: x.name, amount: x.amt}))));
+  if (p.staff.length) await q(sb.from('closing_staff').insert(p.staff.map(x =>
+    ({id: plId(), shop_id: shop, closing_id: id, staff_name: x.name, amount: x.amt}))));
+  const ym = date.slice(0, 7), map = _readJ(mxKey(ym), {});
+  map[date] = t.exp;
+  localStorage.setItem(mxKey(ym), JSON.stringify(map));
+  const saved = await plServerRow(date);
+  return {id: saved.id, updated_at: saved.updated_at};
+}
+
+/* returns 'ok' or 'conflict' */
+async function plUploadOne(date, p, force) {
+  const ex = await plServerRow(date);
+  if (!force && plIsConflict(p.base, ex, plTotals(p))) return 'conflict';
+  const base = await plWrite(date, p);
+  if (CL.date === date) { CL.id = base.id; CL.base = base; CL.monthOthers = await monthOtherExp(date); }
+  return 'ok';
+}
+
+function askOverwrite(date, p) {
+  const m = modal(`<div class="sheet"><h3>⚠️ ${fmtDate(date)} pehle se badal chuka hai</h3>
+    <small>Server par is din ka data alag hai. Overwrite karein, ya cancel karein?</small>
+    <div class="row"><button class="btn ghost" data-cancel>Cancel</button><button class="btn danger" data-over>Overwrite</button></div></div>`);
+  m.querySelector('[data-cancel]').addEventListener('click', async () => {
+    plDrop(date);
+    m.remove();
+    await run(() => loadClosing(date));
+    drawCL();
+    toast('Cancel ho gaya. Server ka data waisa hi hai');
+  });
+  m.querySelector('[data-over]').addEventListener('click', async () => {
+    m.remove();
+    loader(true);
+    try {
+      await plWrite(date, p);
+      plDone(date);
+      if (CL.date === date) await loadClosing(date);
+      toast('Overwrite ho gaya ✔');
+      drawCL();
+    } catch (e) {
+      toast('Overwrite fail: ' + (e.message || e), 'err');
+    } finally { loader(false); }
+  });
+}
+
+/* Save button */
+async function clSave() {
+  if (!(S.isOwner || can('perm_reports'))) return toast('Permission nahi / No permission', 'err');
+  const date = CL.date, p = plPayload();
+  if (!navigator.onLine) {
+    plPut(date, p);
+    toast('Offline save ho gaya, net aane par khud upload hoga.');
+    return drawCL();
+  }
+  loader(true);
+  try {
+    const res = await plUploadOne(date, p, false);
+    if (res === 'conflict') { plPut(date, p); askOverwrite(date, p); }
+    else { plDone(date); toast('Today closing save ho gaya ✔'); }
+    drawCL();
+  } catch (e) {
+    console.error(e);
+    plPut(date, p);
+    toast('Online save nahi hua, device par rakh liya. Net aane par upload hoga: ' + (e.message || e), 'err');
+    drawCL();
+  } finally { loader(false); }
+}
+
+/* automatic upload of pending closings (no button press) */
+let plBusy = false;
+async function uploadPendingClosings() {
+  if (plBusy || !navigator.onLine || !S.user || document.querySelector('[data-over]')) return;
+  const dates = Object.keys(plAll());
+  if (!dates.length) return;
+  plBusy = true;
+  let done = 0;
+  try {
+    for (const date of dates) {
+      const ent = plAll()[date];
+      if (!ent) continue;
+      const res = await plUploadOne(date, ent.p, false);
+      if (res === 'conflict') { askOverwrite(date, ent.p); break; }
+      plDone(date);
+      done++;
+    }
+    if (done) {
+      toast('Pending closing upload ho gaya ✔');
+      if (S.sub === 'closing') drawCL();
+    }
+  } catch (e) {
+    if (navigator.onLine) toast('Pending upload fail: ' + (e.message || e), 'err');
+  } finally { plBusy = false; }
+}
+window.addEventListener('online', () => setTimeout(uploadPendingClosings, 2500));
+setTimeout(uploadPendingClosings, 8000);
+setInterval(uploadPendingClosings, 60000);
+
+/* Closing screen: offline and pending banners */
+const _closingViewBefore = views.closing;
+views.closing = async () => {
+  const html = await _closingViewBefore();
+  const pend = Object.keys(plAll());
+  const offline = !navigator.onLine
+    ? '<div class="card"><small>📴 Internet nahi hai. Staff, budget aur is mahine ka kharcha saved data se dikh raha hai.</small></div>' : '';
+  const banner = pend.length
+    ? `<div class="card"><small>📴 Pending closing: ${pend.map(fmtDate).join(', ')}. Net aane par khud upload hoga.</small></div>` : '';
+  return offline + banner + html;
+};
+
+/* ---------- start ---------- */
 /* ---------- start ---------- */
 /* ---------- start ---------- */
 /* ---------- start ---------- */
