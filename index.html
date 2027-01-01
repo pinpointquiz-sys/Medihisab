@@ -1939,7 +1939,406 @@ app.addEventListener('change', async e => {
     go('more', 'clmonth');
   }
 });
+/* ===== ADD-ON: Excel backup + restore (standalone, paste once, above start) ===== */
+const bkKey = () => 'mh_last_backup_' + (S.user?.id || 'x');
+const _settingsBeforeXl = views.settings;
 
+async function bkFetchAll(table, cols) {
+  const out = [], PAGE = 1000;
+  for (let from = 0; ; from += PAGE) {
+    const {data, error} = await sb.from(table).select(cols).order('id').range(from, from + PAGE - 1);
+    if (error) throw new Error(table + ': ' + error.message);
+    out.push(...(data || []));
+    if (!data || data.length < PAGE) break;
+  }
+  return out;
+}
+
+const XWARN = '⚠️ Do not edit the ID columns (grey, last columns). ID columns ko edit na karein. Restore inhi se hota hai.';
+const XWARN2 = '⚠️ File sirf dekhein, Excel mein Save na karein, warna restore nahi hoga. / Only view. Do not Save in Excel.';
+const XSTYLES = `<Styles>
+<Style ss:ID="hd"><Font ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#136F4F" ss:Pattern="Solid"/></Style>
+<Style ss:ID="warn"><Font ss:Bold="1" ss:Color="#D93838"/></Style>
+</Styles>`;
+const XNS = 'urn:schemas-microsoft-com:office:spreadsheet';
+const dtx = d => d ? dt(d) : '';
+
+const XS = [
+  {name: 'Medicines', table: 'medicines', cols: [
+    {h: 'Medicine name', k: 'name', t: 's'}, {h: 'Company', k: 'company', t: 's'}, {h: 'Batch', k: 'batch', t: 's'},
+    {h: 'Expiry date', k: 'expiry', t: 's'}, {h: 'Stock (qty)', k: 'qty', t: 'n'},
+    {h: 'Purchase price (Rs)', k: 'purchase_price', t: 'n'}, {h: 'Sell price (Rs)', k: 'sell_price', t: 'n'},
+    {h: 'Low stock alert', k: 'low_alert', t: 'n'}, {h: 'Barcode', k: 'barcode', t: 's'},
+    {h: 'ID (do not edit)', k: 'id', t: 's'}, {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'},
+    {h: 'Added time (do not edit)', k: 'created_at', t: 's'}]},
+  {name: 'Sales', table: 'sales', cols: [
+    {h: 'Date & time', ro: true, f: r => dtx(r.created_at)}, {h: 'Staff', k: 'staff_name', t: 's'},
+    {h: 'Total (Rs)', k: 'total', t: 'n'}, {h: 'Discount (Rs)', k: 'discount', t: 'n'},
+    {h: 'Cash received (Rs)', k: 'cash_received', t: 'n'}, {h: 'Change (Rs)', k: 'change_return', t: 'n'},
+    {h: 'Profit (Rs)', k: 'profit', t: 'n'},
+    {h: 'Bill no', k: 'bill_no', t: 's'}, {h: 'Customer name', k: 'customer_name', t: 's'},
+    {h: 'Customer phone', k: 'customer_phone', t: 's'}, {h: 'Remaining udhaar (Rs)', k: 'remaining', t: 'n'},
+    {h: 'ID (do not edit)', k: 'id', t: 's'}, {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'},
+    {h: 'Time stamp (do not edit)', k: 'created_at', t: 's'}]},
+  {name: 'Sale Items', table: 'sale_items', cols: [
+    {h: 'Medicine name', k: 'medicine_name', t: 's'}, {h: 'Qty', k: 'qty', t: 'n'},
+    {h: 'Unit price (Rs)', k: 'unit_price', t: 'n'}, {h: 'Purchase price (Rs)', k: 'purchase_price', t: 'n'},
+    {h: 'Line total (Rs)', k: 'line_total', t: 'n'},
+    {h: 'Sale ID (do not edit)', k: 'sale_id', t: 's'}, {h: 'Medicine ID (do not edit)', k: 'medicine_id', t: 's'},
+    {h: 'ID (do not edit)', k: 'id', t: 's'}, {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'}]},
+  {name: 'Purchases', table: 'purchases', cols: [
+    {h: 'Date & time', ro: true, f: r => dtx(r.created_at)}, {h: 'Medicine name', k: 'medicine_name', t: 's'},
+    {h: 'Qty', k: 'qty', t: 'n'}, {h: 'Purchase price (Rs)', k: 'purchase_price', t: 'n'},
+    {h: 'Supplier', k: 'supplier_name', t: 's'}, {h: 'Staff', k: 'staff_name', t: 's'},
+    {h: 'Medicine ID (do not edit)', k: 'medicine_id', t: 's'}, {h: 'ID (do not edit)', k: 'id', t: 's'},
+    {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'}, {h: 'Time stamp (do not edit)', k: 'created_at', t: 's'}]},
+  {name: 'Daily Closings', table: 'daily_closings', cols: [
+    {h: 'Date', k: 'close_date', t: 's'}, {h: 'Sales (Rs)', k: 'sales', t: 'n'},
+    {h: 'Bills count', k: 'bills_count', t: 'n'}, {h: 'Expenses (Rs)', k: 'expenses_total', t: 'n'},
+    {h: 'Staff payment (Rs)', k: 'staff_total', t: 'n'}, {h: 'OPD (Rs)', k: 'opd', t: 'n'},
+    {h: 'Liberty (Rs)', k: 'liberty', t: 'n'}, {h: 'Net bacha (Rs)', k: 'net', t: 'n'},
+    {h: 'Created time (do not edit)', k: 'created_at', t: 's'}, {h: 'Updated time (do not edit)', k: 'updated_at', t: 's'},
+    {h: 'ID (do not edit)', k: 'id', t: 's'}, {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'}]},
+  {name: 'Closing Bills', table: 'closing_bills', cols: [
+    {h: 'Date', ro: true, f: (r, cd) => fmtDate(cd[r.closing_id])}, {h: 'Bill no', k: 'bill_no', t: 's'},
+    {h: 'Amount (Rs)', k: 'amount', t: 'n'},
+    {h: 'Closing ID (do not edit)', k: 'closing_id', t: 's'}, {h: 'ID (do not edit)', k: 'id', t: 's'},
+    {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'}]},
+  {name: 'Closing Expenses', table: 'closing_expenses', cols: [
+    {h: 'Date', ro: true, f: (r, cd) => fmtDate(cd[r.closing_id])}, {h: 'Title', k: 'title', t: 's'},
+    {h: 'Amount (Rs)', k: 'amount', t: 'n'},
+    {h: 'Closing ID (do not edit)', k: 'closing_id', t: 's'}, {h: 'ID (do not edit)', k: 'id', t: 's'},
+    {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'}]},
+  {name: 'Closing Staff', table: 'closing_staff', cols: [
+    {h: 'Date', ro: true, f: (r, cd) => fmtDate(cd[r.closing_id])}, {h: 'Staff name', k: 'staff_name', t: 's'},
+    {h: 'Amount (Rs)', k: 'amount', t: 'n'},
+    {h: 'Closing ID (do not edit)', k: 'closing_id', t: 's'}, {h: 'ID (do not edit)', k: 'id', t: 's'},
+    {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'}]},
+  {name: 'Expenses', table: 'expenses', cols: [
+    {h: 'Date & time', ro: true, f: r => dtx(r.created_at)}, {h: 'Title', k: 'title', t: 's'},
+    {h: 'Amount (Rs)', k: 'amount', t: 'n'}, {h: 'Staff', k: 'staff_name', t: 's'},
+    {h: 'ID (do not edit)', k: 'id', t: 's'}, {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'},
+    {h: 'Time stamp (do not edit)', k: 'created_at', t: 's'}]},
+  {name: 'Customers', table: 'customers', cols: [
+    {h: 'Name', k: 'name', t: 's'}, {h: 'Phone', k: 'phone', t: 's'},
+    {h: 'Udhaar balance (Rs)', k: 'udhaar', t: 'n'},
+    {h: 'ID (do not edit)', k: 'id', t: 's'}, {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'},
+    {h: 'Time stamp (do not edit)', k: 'created_at', t: 's'}]},
+  {name: 'Suppliers', table: 'suppliers', cols: [
+    {h: 'Name', k: 'name', t: 's'}, {h: 'Phone', k: 'phone', t: 's'},
+    {h: 'Payable (Rs)', k: 'payable', t: 'n'},
+    {h: 'ID (do not edit)', k: 'id', t: 's'}, {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'},
+    {h: 'Time stamp (do not edit)', k: 'created_at', t: 's'}]},
+  {name: 'Staff', table: 'staff', cols: [
+    {h: 'Name', k: 'name', t: 's'}, {h: 'Can sell', k: 'perm_sell', t: 'b'}, {h: 'Can edit stock', k: 'perm_edit', t: 'b'},
+    {h: 'Can see reports', k: 'perm_reports', t: 'b'}, {h: 'Can delete', k: 'perm_delete', t: 'b'},
+    {h: 'Created time (do not edit)', k: 'created_at', t: 's'},
+    {h: 'ID (do not edit)', k: 'id', t: 's'}, {h: 'Shop ID (do not edit)', k: 'shop_id', t: 's'}]}
+];
+const XF = {medicines: '*', sales: '*', sale_items: '*', purchases: '*', daily_closings: '*', closing_bills: '*',
+  closing_expenses: '*', closing_staff: '*', expenses: '*', customers: '*', suppliers: '*',
+  staff: 'id,shop_id,name,perm_sell,perm_edit,perm_reports,perm_delete,created_at'};
+
+/* ---------- writer ---------- */
+const xe = s => String(s ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function xCell(v, t) {
+  if (v === null || v === undefined || v === '') return '<Cell/>';
+  if (t === 'n' && isFinite(Number(v))) return `<Cell><Data ss:Type="Number">${Number(v)}</Data></Cell>`;
+  return `<Cell><Data ss:Type="String">${xe(v)}</Data></Cell>`;
+}
+
+function xSheetXml(name, cols, rows, warnText = XWARN) {
+  const w = c => /ID|time|Time|Added|Created|Updated/.test(c.h) ? 230 : 140;
+  const widths = cols.map(c => `<Column ss:Width="${w(c)}"/>`).join('');
+  const warn = `<Row><Cell ss:StyleID="warn"><Data ss:Type="String">${xe(warnText)}</Data></Cell></Row>`;
+  const head = `<Row>${cols.map(c => `<Cell ss:StyleID="hd"><Data ss:Type="String">${xe(c.h)}</Data></Cell>`).join('')}</Row>`;
+  const body = rows.map(r => `<Row>${cols.map((c, i) => xCell(r[i], c.t)).join('')}</Row>`).join('');
+  return `<Worksheet ss:Name="${xe(name)}"><Table>${widths}${warn}${head}${body}</Table></Worksheet>`;
+}
+
+function xInfoXml(counts) {
+  const rows = [
+    ['⚠️ WARNING', 'File sirf dekhein, Excel mein Save na karein, warna restore nahi hoga. / Only view. Do not Save in Excel.'],
+    ['Backup version', '1'],
+    ['Shop name', S.shop?.name || ''],
+    ['Backup date', new Date().toLocaleString('en-GB')],
+    ...XS.map(sp => [sp.name + ' (count)', counts[sp.name] || 0]),
+    ['', ''],
+    ['Kaise istemal karein', 'Har sheet ki 2nd row mein headings hain. Grey ID columns ko edit na karein.'],
+    ['Restore', 'Settings > Restore Backup > ye file chunein > RESTORE likhein.'],
+    ['Staff PIN', 'PIN is file mein nahi hai.'],
+    ['Budget & login', 'Monthly budget aur login password is file mein nahi hain.']
+  ];
+  return xSheetXml('Info', [{h: 'Item'}, {h: 'Value'}], rows, XWARN2);
+}
+
+function xBuild(D) {
+  const cd = {};
+  (D.daily_closings || []).forEach(c => { cd[c.id] = c.close_date; });
+  const counts = {};
+  XS.forEach(sp => { counts[sp.name] = (D[sp.table] || []).length; });
+  let body = xInfoXml(counts);
+  XS.forEach(sp => {
+    const rows = (D[sp.table] || []).map(r => sp.cols.map(c => {
+      if (c.f) return c.f(r, cd);
+      if (c.t === 'b') return r[c.k] ? 'Yes' : 'No';
+      return r[c.k];
+    }));
+    body += xSheetXml(sp.name, sp.cols, rows);
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<?mso-application progid="Excel.Sheet"?>\n<Workbook xmlns="${XNS}" xmlns:ss="${XNS}">${XSTYLES}${body}</Workbook>`;
+}
+
+function xFileName(tag) {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `MediHisab-${tag || 'Backup'}-${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()}.xls`;
+}
+
+function xDownload(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+
+async function xFetchCurrent() {
+  const D = {};
+  for (const sp of XS) D[sp.table] = await bkFetchAll(sp.table, XF[sp.table]);
+  return D;
+}
+
+/* ---------- reader + validation (nothing changes here) ---------- */
+function xParse(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('Lagta hai file Excel mein save ho gayi hai. Original backup file use karein.');
+  const sheets = {};
+  Array.from(doc.getElementsByTagNameNS(XNS, 'Worksheet')).forEach(ws => {
+    const rows = [];
+    Array.from(ws.getElementsByTagNameNS(XNS, 'Row')).forEach(r => {
+      const vals = [];
+      let col = 0;
+      Array.from(r.getElementsByTagNameNS(XNS, 'Cell')).forEach(c => {
+        const idx = c.getAttributeNS(XNS, 'Index');
+        if (idx) col = Number(idx) - 1;
+        const d = c.getElementsByTagNameNS(XNS, 'Data')[0];
+        vals[col] = d ? {v: d.textContent} : null;
+        col++;
+      });
+      rows.push(vals);
+    });
+    sheets[ws.getAttributeNS(XNS, 'Name')] = rows;
+  });
+  if (!Object.keys(sheets).length) throw new Error('Lagta hai file Excel mein save ho gayi hai. Original backup file use karein.');
+  return sheets;
+}
+
+function readInfo(sheets) {
+  const rows = sheets['Info'];
+  if (!rows) throw new Error('Ye MediHisab backup file nahi hai (Info sheet nahi mili). Original backup file use karein.');
+  const get = k => { const r = rows.find(x => x && x[0] && x[0].v === k); return r && r[1] ? r[1].v : ''; };
+  if (String(get('Backup version')) !== '1') throw new Error('Ye MediHisab backup file nahi hai ya version galat hai');
+  return {shop: get('Shop name'), date: get('Backup date')};
+}
+
+function readSheet(sheets, name, cols) {
+  const rows = sheets[name];
+  if (!rows) throw new Error(`"${name}" sheet file mein nahi hai`);
+  const head = rows[1] || [];
+  cols.forEach((c, i) => {
+    if (!head[i]) return; // older backup without this column: allowed
+    const h = String(head[i].v ?? '').trim();
+    if (h !== c.h) throw new Error(`"${name}" sheet, column ${i + 1}: "${c.h}" chahiye, mila "${h}"`);
+  });
+  const out = [];
+  for (let r = 2; r < rows.length; r++) {
+    const row = rows[r] || [];
+    if (!row.some(x => x && String(x.v).trim() !== '')) continue;
+    const o = {};
+    cols.forEach((c, i) => {
+      if (c.ro) return;
+      const raw = row[i] ? String(row[i].v ?? '').trim() : '';
+      if (raw === '') { o[c.k] = c.t === 'b' ? false : (c.t === 'n' ? 0 : null); return; }
+      if (c.t === 'n') {
+        const n = Number(raw);
+        if (!isFinite(n)) throw new Error(`"${name}" row ${r + 1}: "${c.h}" number nahi hai (${raw})`);
+        o[c.k] = n;
+      } else if (c.t === 'b') o[c.k] = raw.toLowerCase() === 'yes';
+      else o[c.k] = raw;
+    });
+    out.push(o);
+  }
+  return out;
+}
+
+function parseBackup(text) {
+  const sheets = xParse(text);
+  const info = readInfo(sheets);
+  const data = {};
+  XS.forEach(sp => { data[sp.table] = readSheet(sheets, sp.name, sp.cols); });
+  let otherShop = false;
+  XS.forEach(sp => data[sp.table].forEach(r => {
+    if (!r.id) throw new Error(`"${sp.name}" mein ID khali hai. File corrupt lagti hai`);
+    if (r.shop_id && r.shop_id !== S.user.id) otherShop = true;
+  }));
+  return {info, data, otherShop};
+}
+
+/* ---------- restore (upsert by id, nothing deleted) ---------- */
+async function xUpsert(table, rows) {
+  let n = 0;
+  for (let i = 0; i < rows.length; i += 500) {
+    const chunk = rows.slice(i, i + 500);
+    const {error} = await sb.from(table).upsert(chunk, {onConflict: 'id'});
+    if (error) throw new Error(`${table}: ${error.message}`);
+    n += chunk.length;
+  }
+  return n;
+}
+
+async function xRestore(data) {
+  const res = {};
+  for (const sp of XS) {
+    if (sp.table === 'staff') continue;
+    const keys = sp.cols.filter(c => !c.ro).map(c => c.k);
+    const rows = data[sp.table].map(r => {
+      const o = {};
+      keys.forEach(k => { o[k] = r[k]; });
+      o.shop_id = S.user.id; // every row goes to the current account (lost-account case)
+      return o;
+    });
+    res[sp.name] = await xUpsert(sp.table, rows);
+  }
+  /* staff: PIN is not in the file, so only staff that still exist are updated */
+  const have = new Set((await bkFetchAll('staff', 'id')).map(x => x.id));
+  let upd = 0, skip = 0;
+  for (const r of data.staff) {
+    if (!have.has(r.id)) { skip++; continue; }
+    const {error} = await sb.from('staff').update({name: r.name, perm_sell: r.perm_sell,
+      perm_edit: r.perm_edit, perm_reports: r.perm_reports, perm_delete: r.perm_delete}).eq('id', r.id);
+    if (error) throw new Error('Staff: ' + error.message);
+    upd++;
+  }
+  res['Staff updated'] = upd;
+  res['Staff skipped (PIN chahiye)'] = skip;
+  return res;
+}
+
+/* ---------- UI ---------- */
+async function xDownloadAll() {
+  if (!S.isOwner) return toast('Sirf owner backup le sakta hai / Owner only', 'err');
+  if (!navigator.onLine) return toast('Backup ke liye internet chahiye / Internet needed', 'err');
+  loader(true);
+  try {
+    const D = await xFetchCurrent();
+    xDownload(new Blob([xBuild(D)], {type: 'application/vnd.ms-excel'}), xFileName('Backup'));
+    localStorage.setItem(bkKey(), localDate());
+    toast('Backup download ho gaya ✔');
+    await go('more', 'settings');
+  } catch (e) {
+    console.error(e);
+    toast('Backup fail: ' + (e.message || e), 'err');
+  } finally { loader(false); }
+}
+
+function xPreview(m, P) {
+  const d = P.data, cnt = k => d[k].length;
+  const staffNames = d.staff.map(s => s.name).join(', ') || '-';
+  const box = m.querySelector('#xr-prev');
+  box.innerHTML = `<h3>Preview / Dekhein (abhi kuch change nahi hua)</h3>
+    ${P.otherShop ? `<div class="item red" style="margin:0 0 10px"><b class="neg">⚠️ Ye backup dusre account ka hai</b>
+      <small>Restore ke baad sab rows is account ke naam par hongi.</small></div>` : ''}
+    <div class="line"><span>File date</span><b>${esc(P.info.date || '-')}</b></div>
+    <div class="line"><span>Shop</span><b>${esc(P.info.shop || '-')}</b></div>
+    <div class="line"><span>Medicines</span><b>${cnt('medicines')}</b></div>
+    <div class="line"><span>Sales (bills)</span><b>${cnt('sales')}</b></div>
+    <div class="line"><span>Daily closings</span><b>${cnt('daily_closings')}</b></div>
+    <div class="line"><span>Expenses</span><b>${cnt('expenses')}</b></div>
+    <div class="line"><span>Customers / Suppliers</span><b>${cnt('customers')} / ${cnt('suppliers')}</b></div>
+    <div class="line"><span>Staff (names)</span><b>${esc(staffNames)}</b></div>
+    <small>Restore sirf file wala data wapas likhega. Kuch delete nahi hoga.</small>
+    <label>Confirm: neeche RESTORE likhein<input id="xr-type" autocomplete="off" placeholder="RESTORE"></label>
+    <button class="btn danger" id="xr-go" disabled>♻️ Restore karein</button>`;
+  const goBtn = box.querySelector('#xr-go');
+  box.querySelector('#xr-type').addEventListener('input', e => { goBtn.disabled = e.target.value.trim() !== 'RESTORE'; });
+  goBtn.addEventListener('click', () => xRunRestore(m, P));
+}
+
+async function xRunRestore(m, P) {
+  const box = m.querySelector('#xr-prev');
+  const btn = m.querySelector('#xr-go');
+  btn.disabled = true;
+  loader(true);
+  try {
+    const cur = await xFetchCurrent();
+    xDownload(new Blob([xBuild(cur)], {type: 'application/vnd.ms-excel'}), xFileName('SAFETY-before-restore'));
+    toast('Safety backup download ho gaya ✔');
+    const res = await xRestore(P.data);
+    box.innerHTML = `<h3>✅ Restore ho gaya</h3>
+      ${Object.entries(res).map(([k, v]) => `<div class="line"><span>${esc(k)}</span><b>${v}</b></div>`).join('')}
+      <small>Staff PIN nahi badla.</small>
+      <button class="btn" data-done>Band karein</button>`;
+    box.querySelector('[data-done]').addEventListener('click', () => { m.remove(); go('more', 'settings'); });
+    toast('Restore ho gaya ✔');
+  } catch (e) {
+    console.error(e);
+    box.insertAdjacentHTML('beforeend', `<div class="item red"><b class="neg">❌ Error: ${esc(e.message || e)}</b></div>
+      <small>Agar restore shuru ho chuka tha to kuch rows pehle aa chuki hon gi. Dobara restore karna safe hai.</small>`);
+    btn.disabled = false;
+    toast('Restore fail: ' + (e.message || e), 'err');
+  } finally { loader(false); }
+}
+
+function xRestoreUI() {
+  if (!S.isOwner) return toast('Sirf owner restore kar sakta hai / Owner only', 'err');
+  if (!navigator.onLine) return toast('Restore ke liye internet chahiye / Internet needed', 'err');
+  const m = modal(`<div class="sheet"><h3>♻️ Restore Backup</h3>
+    <small>Step 1: Backup file chunein (MediHisab-Backup-....xls)</small>
+    <label>Backup file<input type="file" id="xr-file" accept=".xls,.xml,application/vnd.ms-excel,text/xml"></label>
+    <div id="xr-prev"></div>
+    <div class="row"><button class="btn ghost" data-close>Cancel</button></div></div>`);
+  m.querySelector('#xr-file').addEventListener('change', e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try { xPreview(m, parseBackup(String(rd.result))); }
+      catch (err) {
+        m.querySelector('#xr-prev').innerHTML = `<div class="item red"><b class="neg">❌ ${esc(err.message)}</b></div>
+          <small>Kuch change nahi hua / Nothing changed.</small>`;
+      }
+    };
+    rd.onerror = () => toast('File read nahi hui / Cannot read file', 'err');
+    rd.readAsText(f);
+  });
+}
+
+/* Settings: backup & restore card, added after the existing Settings content */
+views.settings = async () => {
+  const html = await _settingsBeforeXl();
+  if (!S.isOwner) return html;
+  const last = localStorage.getItem(bkKey());
+  const old = !last || daysBetween(last, localDate()) > 7;
+  return html + `<div class="card"><h3 style="margin-top:0">💾 Backup & Restore (Excel file)</h3>
+    ${old ? '<div class="item red" style="margin:0 0 10px"><b class="neg">⚠️ 7 din se backup nahi liya</b></div>' : ''}
+    <small>Last backup: ${last ? fmtDate(last) : 'Abhi tak nahi / Never'}</small>
+    <div class="item red" style="margin:10px 0"><b class="neg">⚠️ File sirf dekhein, Excel mein Save na karein, warna restore nahi hoga.</b></div>
+    <button class="btn" data-xl="dl">📗 Download Backup (Excel)</button>
+    <button class="btn ghost" data-xl="restore">♻️ Restore Backup</button>
+    <small>Restore se pehle aapka current data apne aap ek backup file mein save hoga.</small></div>`;
+};
+
+app.addEventListener('click', e => {
+  const b = e.target.closest('[data-xl]');
+  if (!b) return;
+  if (b.dataset.xl === 'dl') xDownloadAll();
+  if (b.dataset.xl === 'restore') xRestoreUI();
+});
+
+/* ---------- start ---------- */
 /* ---------- start ---------- */
 /* ---------- start ---------- */
 /* ---------- start ---------- */
